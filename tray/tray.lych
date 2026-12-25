@@ -16,7 +16,14 @@ extern "user32.dll" fn GetCursorPos(p ptr) i32
 struct Icon { tip str  menu []str }
 
 // `shown`: there is a taskbar and it took the icon. `menu` and `tip` may be changed; the tip after that with `retip`.
-struct Tray { handle int  at int  icon Icon  shown bool }
+struct Tray {
+	handle int
+	at int
+	icon Icon
+	shown bool
+	// two numbers that `frame.post` sent to `handle`, for a program without a window. Any program of the person can send some
+	on_post ?fn(int, int)
+}
 
 const _EV_CLICK = 0x8029
 const _EV_BORN = 0x1002a
@@ -96,6 +103,9 @@ fn _work(t Tray, f fn(int)) {
 	while t.at != 0 {
 		e := frame.take_event(t.at) or return
 		if e.kind == _EV_BORN { _put(t) }
+		if e.kind == frame.EV_POSTED {
+			if g := t.on_post { g(e.a, e.b) }
+		}
 		if e.kind == _EV_CLICK {
 			n := 0
 			if contains(_CLICKS, e.b) { n = 1 } else if contains(_RIGHT, e.b) { n = _menu(t) }

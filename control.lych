@@ -35,11 +35,13 @@ fn _on_message(h int, what int, a int, b int) int {
 }
 
 fn _window_new(s int, o Options) !int {
+	class := o.class
+	if class == "" { class = "Guarana" }
 	at := 0
 	if o.hidden { at = -20000 }
 	r := frame.Rect{x: at, y: at, w: 800, h: 600}
 	// without a frame it still has the style of a usual window: snapping, animations and the shadow stay those of Windows
-	h := frame.window_new(s, frame.encoded(_on_message), "Guarana", o.title, 0x00cf0000, 0x08000080 * sys.bit(o.hidden), r, 0)?
+	h := frame.window_new(s, frame.encoded(_on_message), class, o.title, 0x00cf0000, 0x08000080 * sys.bit(o.hidden), r, 0)?
 	frame.set_cell(s, frame.AT_WINDOW, h)
 	if o.frameless {
 		frame.set_cell(s, _FRAMELESS, 1)
@@ -171,7 +173,7 @@ fn _place_file(w Window) str { return path_join(w.home, "window.json") }
 fn _first_place(w Window) {
 	p := w.options.place or (json_decode[Place](read_file(_place_file(w)) or "") or Place{})
 	w.max = p.max
-	if !w.options.hidden { put(w, p) }
+	put(w, p)
 }
 
 // Puts the window in a place, or in the middle of its screen when nobody could take hold of it there. A place may be
@@ -182,7 +184,10 @@ fn put(w Window, p Place) {
 	wide := max(_or(p.w, _or(o.width, 1000)), _or(o.least_width, 320))
 	high := max(_or(p.h, _or(o.height, 700)), _or(o.least_height, 240))
 	r := frame.Rect{x: p.x, y: p.y, w: wide, h: high}
-	if p.known && frame.on_screen(r) {
+	if o.hidden {
+		k := frame.dpi_of(w.handle)
+		r = frame.Rect{x: -20000, y: -20000, w: wide * k / 96, h: high * k / 96}
+	} else if p.known && frame.on_screen(r) {
 		// first there, to learn the scale of that screen
 		frame.move_to(w.handle, r)
 		k := frame.dpi_of(w.handle)

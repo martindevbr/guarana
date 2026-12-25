@@ -17,6 +17,8 @@ struct Place { x int  y int  w int  h int  max bool  known bool }
 
 struct Options {
 	title str
+	// the name by which other programs know the window; without it "Guarana"
+	class str
 	// the page: its text, or the address of a server of the program
 	html str
 	url str

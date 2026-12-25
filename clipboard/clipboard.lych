@@ -1,0 +1,67 @@
+// The text of the clipboard as bytes that can be wiped, for what should not stay in the memory of a program: a text of the
+// language cannot be erased.
+
+import "../sys"
+
+extern "kernel32.dll" fn RtlFillMemory(b ptr, n int, value int)
+extern "user32.dll" fn OpenClipboard(h int) i32
+extern "user32.dll" fn CloseClipboard() i32
+extern "user32.dll" fn EmptyClipboard() i32
+extern "user32.dll" fn GetClipboardData(kind int) int
+extern "user32.dll" fn GetClipboardSequenceNumber() i32
+extern "kernel32.dll" fn GlobalLock(h int) int
+extern "kernel32.dll" fn GlobalUnlock(h int) i32
+extern "kernel32.dll" fn GlobalSize(h int) int
+
+const _MOST = 2097152
+
+// Another program may be using it for a moment.
+fn _open() bool {
+	for _ in 0..10 {
+		if OpenClipboard(0) != 0 { return true }
+		sleep(30)
+	}
+	return false
+}
+
+// Changes with every copy: to clear only what was read, and not what the person has copied since.
+fn version() int { return GetClipboardSequenceNumber() }
+
+// The text in UTF-16, without a zero at its end; empty when there is none. At most one million letters. `wipe` it.
+fn read() []byte {
+	b := make([]byte, 0)
+	if !_open() { return b }
+	h := GetClipboardData(13)
+	p := GlobalLock(h)
+	if p != 0 {
+		size := min(GlobalSize(h), _MOST) / 2 * 2
+		all_ := sys.peek(p, size)
+		n := 0
+		while n < size && (all_[n] != 0 || all_[n + 1] != 0) { n += 2 }
+		b = all_[..n]
+		wipe(all_)
+		// what Windows gave is a copy for this program, and closing does not erase it
+		sys.poke(p, make([]byte, size, 0))
+		GlobalUnlock(h)
+	}
+	CloseClipboard()
+	return b
+}
+
+fn clear() {
+	if !_open() { return }
+	EmptyClipboard()
+	CloseClipboard()
+}
+
+// Overwrites the bytes where they are.
+fn wipe(b []byte) {
+	if len(b) > 0 { RtlFillMemory(b, len(b), 0) }
+}
+
+test "wipe" {
+	b := bytes("abc")
+	wipe(b)
+	wipe([])
+	assert b == [byte(0), byte(0), byte(0)]
+}

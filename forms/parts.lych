@@ -1,0 +1,237 @@
+// The pieces of a box: texts, fields, buttons and ticks, and how they are drawn.
+
+import "../frame"
+import "../sys"
+
+extern "user32.dll" fn EnableWindow(h int, on int) i32
+extern "user32.dll" fn IsWindowEnabled(h int) i32
+extern "user32.dll" fn InvalidateRect(h int, r int, erase int) i32
+extern "user32.dll" fn GetWindowTextLengthW(h int) i32
+extern "user32.dll" fn GetWindowTextW(h int, b ptr, n int) i32
+extern "user32.dll" fn GetDC(h int) int
+extern "user32.dll" fn ReleaseDC(h int, dc int) i32
+extern "user32.dll" fn DrawTextW(dc int, t ptr, n int, r ptr, how int) i32
+extern "gdi32.dll" fn SelectObject(dc int, o int) int
+extern "gdi32.dll" fn SetTextColor(dc int, c int) i32
+extern "gdi32.dll" fn SetBkColor(dc int, c int) i32
+extern "gdi32.dll" fn SetBkMode(dc int, m int) i32
+extern "gdi32.dll" fn RoundRect(dc int, x int, y int, x2 int, y2 int, w int, h int) i32
+extern "gdi32.dll" fn CreatePen(kind int, w int, color int) int
+
+// What each piece is, kept in itself: the drawing reads it there.
+const _BUTTON = 1
+const _PRIMARY = 2
+const _CHECK = 4
+const _ON = 8
+const _BAD = 32
+const _FRAME = 64
+
+// The piece has drawn itself: a test sees it without a picture.
+const _DRAWN = 128
+
+fn _kind(h int) int { return frame.GetWindowLongPtrW(h, frame.OURS) }
+
+// The colors of a text or of a field.
+fn _colored(s int, m int, dc int, h int) int {
+	if m == 0x133 {
+		SetTextColor(dc, _color(s, 3))
+		SetBkColor(dc, _color(s, 1))
+		return frame.cell(s, _FIELD_BRUSH)
+	}
+	SetTextColor(dc, _color(s, 3 + 4 * sys.bit(_kind(h) & _BAD != 0)))
+	SetBkColor(dc, _color(s, 0))
+	return frame.cell(s, frame.AT_BRUSH)
+}
+
+// A button, a tick or the frame of a field.
+fn _draw(s int, d []byte) {
+	h := sys.get64(d, 24)
+	dc := sys.get64(d, 32)
+	r := frame.rect_of(d, 40)
+	state := sys.get32(d, 16)
+	kind := _kind(h)
+	frame.FillRect(dc, frame.rect_bytes(r), frame.cell(s, frame.AT_BRUSH))
+	line := _color(s, 2)
+	back := _color(s, 1)
+	text := _color(s, 3)
+	// line and corner follow the scale of the screen and not the size of the piece: a high field looks like a low one
+	k := frame.cell(s, _SCALE)
+	box := r
+	corner := min(12 * k / 96, r.h)
+	if kind & _CHECK != 0 {
+		side := r.h * 3 / 4
+		box = frame.Rect{x: r.x + 1, y: r.y + (r.h - side) / 2, w: side, h: side}
+		corner = side / 3
+	}
+	if kind & (_PRIMARY | _ON) != 0 {
+		back = _color(s, 5)
+		line = back
+	}
+	if kind & _PRIMARY != 0 { text = _color(s, 6) }
+	// switched off, and with the focus
+	if state & 4 != 0 && kind & _FRAME == 0 {
+		back = _color(s, 2)
+		line = back
+		text = _color(s, 4)
+	}
+	if state & 0x10 != 0 { line = _color(s, 3) }
+	tools := [CreatePen(0, max(1, k / 96), line), frame.CreateSolidBrush(back)]
+	before := map(tools, t => SelectObject(dc, t))
+	RoundRect(dc, box.x, box.y, box.x + box.w, box.y + box.h, corner, corner)
+	for i, t in tools {
+		SelectObject(dc, before[i])
+		frame.DeleteObject(t)
+	}
+	SetBkMode(dc, 1)
+	frame.SetWindowLongPtrW(h, frame.OURS, kind | _DRAWN)
+	how := 0x825
+	if kind & _CHECK != 0 {
+		how = 0x824
+		if kind & _ON != 0 {
+			SetTextColor(dc, _color(s, 6))
+			DrawTextW(dc, sys.wide("✓"), -1, frame.rect_bytes(box), 0x825)
+		}
+		r = frame.Rect{x: box.x + box.w + r.h / 3, y: r.y, w: r.w - box.w - r.h / 3, h: r.h}
+	}
+	SetTextColor(dc, text)
+	DrawTextW(dc, field_wide(h), -1, frame.rect_bytes(r), how)
+}
+
+// The size of a text. A long word breaks where it must: cut at the edge, it would hide the end of an address.
+fn _measure(d Dialog, text str, font int, width int) frame.Rect {
+	dc := GetDC(d.h)
+	old := SelectObject(dc, font)
+	r := frame.rect_bytes(frame.Rect{w: width})
+	DrawTextW(dc, sys.wide(text), -1, r, 0x2c10)
+	SelectObject(dc, old)
+	ReleaseDC(d.h, dc)
+	return frame.rect_of(r, 0)
+}
+
+fn _piece(d Dialog, parent int, class str, text str, style int, r frame.Rect, id int, font int, kind int) int {
+	h := frame.CreateWindowExW(0, sys.wide(class), sys.wide(text), 0x54000000 | style, r.x, r.y, r.w, r.h, parent, id, frame.GetModuleHandleW(0), 0)
+	frame.SetWindowLongPtrW(h, frame.OURS, kind)
+	frame.SendMessageW(h, 0x30, font, 1)
+	if id != 0 { d.at[id] = h }
+	return h
+}
+
+// A row of the content, `h` high, and the space after it (in points of 96 to an inch).
+fn _row(d Dialog, h int, after int) frame.Rect {
+	r := frame.Rect{x: _px(d, _MARGIN), y: _px(d, d.y), w: _px(d, d.form.wide - 2 * _MARGIN), h: h}
+	d.y += (h * 96 + d.k - 1) / d.k + after
+	return r
+}
+
+// A row of the foot.
+fn _foot_row(d Dialog, h int, after int) frame.Rect {
+	r := frame.Rect{x: _px(d, _MARGIN), y: d.foot, w: _px(d, d.form.wide - 2 * _MARGIN), h: h}
+	d.foot += h + _px(d, after)
+	return r
+}
+
+fn _add(d Dialog, p Part) {
+	if p.kind == TEXT {
+		for t in split(p.text, "\n\n") { _add_text(d, t, d.font, 12) }
+	} else if p.kind == CHECK {
+		_piece(d, d.panel, "BUTTON", p.text, 0x1000b, _row(d, _px(d, 24), 8), p.id, d.font, _BUTTON | _CHECK | _ON * sys.bit(p.on))
+	} else if p.kind == BUTTONS {
+		_add_buttons(d, split(p.text, "|"), [p.id, p.id + 1], false)
+	} else { _add_field(d, p) }
+}
+
+fn _add_text(d Dialog, text str, font int, after int) {
+	h := _measure(d, text, font, _px(d, d.form.wide - 2 * _MARGIN)).h
+	_piece(d, d.panel, "STATIC", text, 0x2080, _row(d, h, after), 0, font, 0)
+}
+
+// At the foot, with the buttons: always in sight, also in a box that scrolls.
+fn _add_error(d Dialog) {
+	h := _measure(d, "Ag", d.small, 1000).h * 2
+	d.bad = _piece(d, d.h, "STATIC", "", 0x2080, _foot_row(d, h, 6), 0, d.small, _BAD)
+	append(d.footers, d.bad)
+}
+
+// A field. With several lines, Windows cannot hide what is typed.
+fn _add_field(d Dialog, p Part) {
+	_add_text(d, p.text, d.font, 4)
+	line := _measure(d, "Ag", d.font, 1000).h
+	h := line
+	style := 0x10080
+	if p.kind == TALL {
+		h = line * 6
+		style = 0x211044
+	} else if p.hidden { style = 0x100a0 }
+	pad := _px(d, 7)
+	r := _row(d, h + _px(d, 14), 12)
+	e := _piece(d, d.panel, "EDIT", replace(replace(p.value, "\r\n", "\n"), "\n", "\r\n"), style, frame.Rect{x: r.x + pad, y: r.y + pad, w: r.w - 2 * pad, h: r.h - 2 * pad}, p.id, d.font, 0)
+	_dark_bars(d, e)
+	frame.SendMessageW(e, 0xc5, 16384, 0)
+	if p.kind == FIELD { hide_letters(e, p.hidden) }
+	// the frame is behind: among siblings, the one that is born later
+	_piece(d, d.panel, "BUTTON", "", 0x0800000b, r, 0, d.font, _FRAME)
+}
+
+fn hide_letters(e int, hidden bool) {
+	frame.SendMessageW(e, 0xcc, 0x25cf * sys.bit(hidden), 0)
+	InvalidateRect(e, 0, 1)
+}
+
+// In the content, usual buttons from left to right; at the foot from right to left, and the first is the main one.
+fn _add_buttons(d Dialog, names []str, ids []int, foot bool) {
+	parent := d.panel
+	r := frame.Rect{}
+	if foot {
+		parent = d.h
+		r = _foot_row(d, _px(d, 34), _MARGIN)
+		r.x += r.w
+	} else { r = _row(d, _px(d, 30), 14) }
+	for i, name in names {
+		w := _measure(d, name, d.font, 4000).w + _px(d, 28)
+		kind := _BUTTON
+		if foot {
+			w = max(_px(d, 96), w + _px(d, 4))
+			r.x -= w
+			if i == 0 { kind = _BUTTON | _PRIMARY }
+		}
+		b := _piece(d, parent, "BUTTON", name, 0x1000b, frame.Rect{x: r.x, y: r.y, w: w, h: r.h}, ids[i], d.font, kind)
+		if foot {
+			append(d.footers, b)
+			r.x -= _px(d, 8)
+		} else { r.x += w + _px(d, 8) }
+	}
+}
+
+fn _toggle(c int) {
+	frame.SetWindowLongPtrW(c, frame.OURS, _kind(c) ^ _ON)
+	InvalidateRect(c, 0, 1)
+}
+
+fn _enable(h int, on bool) {
+	EnableWindow(h, sys.bit(on))
+	InvalidateRect(h, 0, 1)
+}
+
+fn is_checked(d Dialog, id int) bool { return _kind(d.at[id] or 0) & _ON != 0 }
+
+// Says what is wrong, or what is being done.
+fn say(d Dialog, text str) {
+	frame.SetWindowTextW(d.bad, sys.wide(text))
+	_paint_now(d.h)
+}
+
+// What was typed, in UTF-16 with the zero at its end. It is a block that can be wiped, which a text cannot.
+fn field_wide(e int) []byte {
+	n := GetWindowTextLengthW(e)
+	b := make([]byte, 2 * n + 2, 0)
+	GetWindowTextW(e, b, n + 1)
+	return b
+}
+
+// Writes over what was typed before the memory of the box is given back.
+fn field_wipe(e int) {
+	n := GetWindowTextLengthW(e)
+	if n == 0 { return }
+	frame.SetWindowTextW(e, sys.wide(repeat("x", n)))
+	frame.SetWindowTextW(e, make([]byte, 2, 0))
+}

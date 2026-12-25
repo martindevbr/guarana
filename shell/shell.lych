@@ -1,0 +1,95 @@
+// What a program does with the Explorer: open something, show a file, be offered in "Open with", shortcuts. All for this person only: nothing here needs an administrator.
+
+import "std/fs"
+import "../sys"
+
+extern "shell32.dll" fn ShellExecuteW(owner int, verb ptr, what ptr, args ptr, dir int, show int) int
+extern "shell32.dll" fn SHChangeNotify(what int, flags int, a int, b int)
+extern "shell32.dll" fn SHGetFolderPathW(owner int, which int, token int, flags int, out ptr) i32
+
+// Opens a file, a folder or an address with the program that Windows uses for it. It may start a program: never give it
+// something that came from a page or a file without looking at it, `guarana.may_open` for an address.
+fn open(what str) bool { return ShellExecuteW(0, sys.wide("open"), sys.wide(what), sys.wide(""), 0, 1) > 32 }
+
+// Shows a folder, or the folder of a file with the file chosen.
+fn reveal(path str) bool {
+	if is_dir(path) { return open(path) }
+	return ShellExecuteW(0, sys.wide("open"), sys.wide("explorer.exe"), sys.wide("/select,\"${replace(path, "/", "\\")}\""), 0, 1) > 32
+}
+
+// Folders of the person, where Windows has them: the desktop may be in OneDrive.
+const START_MENU = 2
+const DESKTOP = 16
+
+fn folder(which int) str {
+	b := make([]byte, 1040, 0)
+	if SHGetFolderPathW(0, which, 0, 0, b) != 0 { return "" }
+	return sys.narrow_at(b, 0)
+}
+
+// Files that `exe` opens: with `command`, where "%1" is the path, it is offered in "Open with"; the program that opens them
+// by default stays what the person has chosen. `id`: a name of your own, "MyProgram.Sheet"; `extensions`: ".csv"...
+// `root`: another place of the registry, for tests.
+struct Kind { id str  name str  program str  exe str  command str  extensions []str  root str }
+
+fn _root(k Kind) str {
+	if k.root != "" { return k.root }
+	return "Software\\Classes"
+}
+
+fn offer(k Kind) {
+	at := "${_root(k)}\\${k.id}"
+	sys.reg_put(at, "", "${k.name} (${k.program})")
+	sys.reg_put(at, "FriendlyTypeName", k.name)
+	sys.reg_put(at + "\\DefaultIcon", "", "\"${k.exe}\",0")
+	sys.reg_put(at + "\\shell\\open", "FriendlyAppName", k.program)
+	sys.reg_put(at + "\\shell\\open\\command", "", "\"${k.exe}\" ${k.command}")
+	for e in k.extensions { sys.reg_put("${_root(k)}\\${e}\\OpenWithProgids", k.id, "") }
+	SHChangeNotify(0x08000000, 0, 0, 0)
+}
+
+// Takes it back, but only what points to this exe: another copy of the program may have come later.
+fn withdraw(k Kind) {
+	at := "${_root(k)}\\${k.id}"
+	if !starts_with(sys.reg_text(sys.USER, at + "\\shell\\open\\command", ""), "\"${k.exe}\"") { return }
+	sys.reg_drop(at)
+	for e in k.extensions { sys.reg_drop_value("${_root(k)}\\${e}\\OpenWithProgids", k.id) }
+	SHChangeNotify(0x08000000, 0, 0, 0)
+}
+
+// Writes a shortcut, "C:\\...\\Name.lnk", to a program.
+fn shortcut(path str, exe str, about str) ! {
+	sys.com_start()
+	l := sys.com_create("00021401-0000-0000-c000-000000000046", "000214f9-0000-0000-c000-000000000046")?
+	sys.com_text(l, 20, exe)
+	sys.com_text(l, 9, replace(path_parent(replace(exe, "\\", "/")), "/", "\\"))
+	sys.com_text(l, 7, about)
+	f := sys.com_as(l, "0000010b-0000-0000-c000-000000000046")
+	p := sys.held(path)
+	code := sys.com_call(f, 6, [p, 1])
+	sys.release(p)
+	sys.com_free(f)
+	sys.com_free(l)
+	if code != 0 { fail sys.why(code) }
+}
+
+test "open with, and back" {
+	root := "Software\\GuaranaTest-${random(1000000000)}"
+	k := Kind{id: "Test.Kind", name: "Test ção", program: "Test", exe: "C:\\a b\\t.exe", command: "--doc \"%1\"", extensions: [".tst"], root: root + "\\Classes"}
+	offer(k)
+	assert sys.reg_text(sys.USER, k.root + "\\Test.Kind\\shell\\open\\command", "") == "\"C:\\a b\\t.exe\" --doc \"%1\""
+	other := Kind{id: k.id, exe: "C:\\other.exe", extensions: k.extensions, root: k.root}
+	withdraw(other)
+	assert sys.reg_text(sys.USER, k.root + "\\Test.Kind", "") == "Test ção (Test)"
+	withdraw(k)
+	assert sys.reg_text(sys.USER, k.root + "\\Test.Kind", "") == ""
+	sys.reg_drop(root)
+}
+
+test "a shortcut, and folders" {
+	assert is_dir(folder(START_MENU)) && folder(9999) == ""
+	dir := replace(make_temp_dir()?, "/", "\\")
+	shortcut(dir + "\\ação.lnk", exe_path(), "A test")?
+	assert file_size(dir + "\\ação.lnk")? > 100
+	delete_tree(dir)?
+}

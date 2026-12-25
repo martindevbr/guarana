@@ -1,0 +1,294 @@
+// Boxes drawn by Windows, out of the reach of any page: questions, and fields to type into. Who opens one describes what
+// is in it (Form); the rest is the same for all. Each lives on the thread that opened it, and any thread may. What Windows
+// calls only draws and queues.
+
+import "../frame"
+import "../sys"
+
+extern "user32.dll" fn IsDialogMessageW(h int, m ptr) i32
+extern "user32.dll" fn GetFocus() int
+extern "user32.dll" fn SetFocus(h int) int
+extern "user32.dll" fn SetWindowDisplayAffinity(h int, how int) i32
+extern "user32.dll" fn SetThreadDpiAwarenessContext(c int) int
+extern "user32.dll" fn GetDpiForSystem() i32
+extern "user32.dll" fn SetScrollInfo(h int, bar int, i ptr, draw int) i32
+extern "user32.dll" fn GetScrollInfo(h int, bar int, i ptr) i32
+extern "user32.dll" fn ScrollWindowEx(h int, dx int, dy int, r int, clip int, region int, out int, how int) i32
+extern "user32.dll" fn IsChild(parent int, h int) i32
+extern "user32.dll" fn RedrawWindow(h int, r int, region int, how int) i32
+extern "user32.dll" fn ScreenToClient(h int, p ptr) i32
+extern "uxtheme.dll" fn SetWindowTheme(h int, name ptr, id int) i32
+extern "gdi32.dll" fn CreateFontW(h int, w int, e int, o int, weight int, i int, u int, s int, set int, out int, clip int, q int, pitch int, face ptr) int
+
+// Background, field, line, text, weak text, accent, text on the accent, and error.
+const _DARK = [0x1e2129, 0x14161c, 0x3a3f4b, 0xe6ebf4, 0x9aa5b8, 0x3d7ef5, 0xffffff, 0xff8a80]
+const _LIGHT = [0xf8f9fb, 0xffffff, 0xc3cad6, 0x1e222a, 0x5a6475, 0x2f6fe0, 0xffffff, 0xb3261e]
+
+// The theme, and the window in front of which the box opens. The rest is for tests: off the screen and without the focus
+// (`quiet`), allowed on pictures (`photo`), another scale (96 is 100%), and a screen of this height (`room`).
+struct Look { dark bool  near int  quiet bool  photo bool  scale int  room int }
+
+// A row of the box. `text` is the text, the label or the names of the buttons; `value` is what a field starts with.
+struct Part { kind int  id int  text str  value str  hidden bool  on bool }
+
+// TEXT: paragraphs, with an empty line between them. FIELD, TALL: a field of one line or of several, its label above. CHECK:
+// a box to tick (`on`). BUTTONS: side by side ("one|two", with `id` and `id` + 1).
+const TEXT = 0
+const FIELD = 1
+const TALL = 2
+const CHECK = 3
+const BUTTONS = 4
+
+// `caption` names the window. `yes` and `no` are the buttons at the foot, the first is the main one; `careful` changes the
+// order, puts the focus on "no" and wakes "yes" only after a second. `secret`: the box is on no recording nor picture of the
+// screen. `tells`: there is a line that says what is wrong.
+struct Form { caption str  title str  parts []Part  yes str  no str  careful bool  secret bool  tells bool  wide int  look Look }
+
+// An open box. `y` is where the next piece goes, `at` the piece of each `id`.
+// The content is in a panel that scrolls when the screen is too low; the foot (what is wrong, and the buttons) stays in sight.
+struct Dialog { s int  h int  panel int  k int  font int  bold int  small int  y int  foot int  form Form  at map[int]int  footers []int  bad int  focused int }
+
+const YES = 1
+const NO = 2
+const _MARGIN = 20
+
+// Places in the block of the window; from _COLORS on, eight colors.
+const _FIELD_BRUSH = 64
+const _SCALE = 72
+const _COLORS = 80
+
+fn _on_message(h int, what int, a int, b int) int {
+	m := what & 0xffffffff
+	s := frame.GetWindowLongPtrW(h, frame.OURS)
+	if s != 0 && (m == 0x133 || m == 0x138) { return _colored(s, m, a, b) }
+	if s != 0 && m == 0x2b {
+		_draw(s, sys.peek(b, 64))
+		return 1
+	}
+	return frame.on_basic(s, h, m, a, b)
+}
+const _CLASS = "GuaranaForm"
+
+fn _px(d Dialog, v int) int { return v * d.k / 96 }
+
+fn _color(s int, i int) int { return frame.cell(s, _COLORS + 8 * i) }
+
+fn open(f Form) !Dialog {
+	// each thread has its measure, and saying it again costs nothing
+	SetThreadDpiAwarenessContext(-2)
+	s := frame.block_new()
+	h := frame.window_new(s, frame.encoded(_on_message), _CLASS, f.caption, 0x02c80000, 0x10008, frame.Rect{w: 100, h: 100}, 0) catch e {
+		sys.release(s)
+		fail e
+	}
+	frame.set_cell(s, frame.AT_WINDOW, h)
+	palette := _LIGHT
+	if f.look.dark { palette = _DARK }
+	for i, c in palette { frame.set_cell(s, _COLORS + 8 * i, frame.colorref(c)) }
+	frame.set_cell(s, frame.AT_BRUSH, frame.CreateSolidBrush(_color(s, 0)))
+	frame.set_cell(s, _FIELD_BRUSH, frame.CreateSolidBrush(_color(s, 1)))
+	frame.paint_frame(h, f.look.dark, palette[0])
+	if f.secret && !f.look.photo { SetWindowDisplayAffinity(h, 0x11) }
+	d := Dialog{s: s, h: h, k: f.look.scale, y: _MARGIN, form: f}
+	if f.wide == 0 { f.wide = 460 }
+	if d.k == 0 { d.k = max(96, GetDpiForSystem()) }
+	frame.set_cell(s, _SCALE, d.k)
+	d.panel = frame.window_new(s, frame.encoded(_on_message), _CLASS, "", 0x56000000, 0x10000, frame.Rect{w: 10, h: 10}, h)?
+	_dark_bars(d, d.panel)
+	d.foot = _px(d, 12)
+	d.font = _face(d, 14, 400)
+	d.bold = _face(d, 18, 600)
+	d.small = _face(d, 12, 400)
+	_add_text(d, f.title, d.bold, 8)
+	for p in f.parts { _add(d, p) }
+	if f.tells { _add_error(d) }
+	names := [f.yes, f.no]
+	ids := [YES, NO]
+	if f.careful {
+		names = [f.no, f.yes]
+		ids = [NO, YES]
+	}
+	_add_buttons(d, names, ids, true)
+	_dialog_show(d)
+	return d
+}
+
+fn _face(d Dialog, size int, weight int) int { return CreateFontW(-size * d.k / 96, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, sys.wide("Segoe UI")) }
+
+fn _dark_bars(d Dialog, h int) {
+	if d.form.look.dark { SetWindowTheme(h, sys.wide("DarkMode_Explorer"), 0) }
+}
+
+// Draws everything now: nobody sees half a box.
+fn _paint_now(h int) { RedrawWindow(h, 0, 0, 0x185) }
+
+// As large as its pieces, in the middle of the screen of the window behind it; what does not fit there scrolls.
+fn _dialog_show(d Dialog) {
+	look := d.form.look
+	at := look.near
+	if frame.IsWindow(at) == 0 { at = d.h }
+	a := frame.screen_of(at)[1]
+	if look.room > 0 { a.h = look.room }
+	// what the frame of Windows takes
+	outer := frame.window_rect(d.h)
+	inner := frame.inside(d.h)
+	edge_h := outer.h - inner.h
+	content := _px(d, d.y)
+	view := max(_px(d, 60), min(content, a.h - edge_h - d.foot))
+	w := _px(d, d.form.wide)
+	if view < content {
+		w += frame.GetSystemMetricsForDpi(2, frame.dpi_of(d.h))
+		frame.SetWindowLongPtrW(d.panel, frame.STYLE, frame.GetWindowLongPtrW(d.panel, frame.STYLE) & 0xffffffff | 0x200000)
+		append(d.footers, _piece(d, d.h, "BUTTON", "", 0x0800000b, frame.Rect{w: w, h: max(1, d.k / 96)}, 0, d.font, _FRAME))
+	}
+	frame.SetWindowPos(d.panel, 0, 0, 0, w, view, 0x24)
+	for f in d.footers {
+		r := _in_parent(f, d.h)
+		r.y += view
+		frame.move_to(f, r)
+	}
+	SetScrollInfo(d.panel, 1, sys.filled(28, [0, 28, 4, 3, 12, content - 1, 16, view]), 1)
+	to := frame.Rect{w: w + outer.w - inner.w, h: view + d.foot + edge_h}
+	to.x = a.x + (a.w - to.w) / 2
+	to.y = a.y + max(0, (a.h - to.h) / 3)
+	if look.quiet {
+		to.x = -20000
+		frame.SetWindowLongPtrW(d.h, frame.EX_STYLE, 0x08000088)
+	}
+	frame.SetWindowPos(d.h, -1, to.x, to.y, to.w, to.h, 0x10)
+	if look.quiet { frame.ShowWindow(d.h, frame.SHOW_QUIET) } else {
+		frame.ShowWindow(d.h, 5)
+		frame.SetForegroundWindow(d.h)
+	}
+	_paint_now(d.h)
+}
+
+fn _in_parent(h int, parent int) frame.Rect {
+	r := frame.window_rect(h)
+	p := frame.rect_bytes(r)
+	ScreenToClient(parent, p)
+	at := frame.rect_of(p, 0)
+	return frame.Rect{x: at.x, y: at.y, w: r.w, h: r.h}
+}
+
+// What scrolls: the size of it all, how much is seen, where it is, and where the bar is being dragged to.
+struct _Scroll { all_ int  page int  at int  dragged int }
+
+fn _scroll(d Dialog) _Scroll {
+	i := sys.filled(28, [0, 28, 4, 0x17])
+	GetScrollInfo(d.panel, 1, i)
+	return _Scroll{all_: sys.get32(i, 12) + 1, page: sys.get32(i, 16), at: sys.get32(i, 20), dragged: sys.get32(i, 24)}
+}
+
+fn _scroll_to(d Dialog, y int) {
+	i := _scroll(d)
+	to := max(0, min(y, i.all_ - i.page))
+	if to == i.at || i.page == 0 { return }
+	SetScrollInfo(d.panel, 1, sys.filled(28, [0, 28, 4, 4, 20, to]), 1)
+	ScrollWindowEx(d.panel, 0, i.at - to, 0, 0, 0, 0, 7)
+	_paint_now(d.panel)
+}
+
+// Was the end of the content in sight? A question that scrolls cannot be accepted without that.
+fn _at_end(d Dialog) bool {
+	i := _scroll(d)
+	return i.page == 0 || i.at + i.page >= i.all_ - _px(d, 16)
+}
+
+fn _scrolled(d Dialog, e frame.Event) {
+	i := _scroll(d)
+	line := _px(d, 40)
+	if e.kind == frame.EV_WHEEL {
+		_scroll_to(d, i.at - sys.signed32((e.a >> 16 & 0xffff) << 16) / 65536 * line / 60)
+		return
+	}
+	// how Windows numbers the wishes of the bar
+	to := [i.at - line, i.at + line, i.at - i.page, i.at + i.page, i.dragged, i.dragged, 0, i.all_]
+	if e.a & 0xffff < len(to) { _scroll_to(d, to[e.a & 0xffff]) }
+}
+
+// Who walks with Tab sees the piece where they are, with its name above it.
+fn _follow_focus(d Dialog) {
+	f := GetFocus()
+	if f == d.focused { return }
+	d.focused = f
+	if IsChild(d.panel, f) == 0 { return }
+	r := _in_parent(f, d.panel)
+	i := _scroll(d)
+	top := r.y - _px(d, 36)
+	below := r.y + r.h + _px(d, 12) - i.page
+	if top < 0 { _scroll_to(d, i.at + top) } else if below > 0 { _scroll_to(d, i.at + min(top, below)) }
+}
+
+// The next event of the box: a button or a change in a field (EV_COMMAND), or the clock. `a` is the `id` of the piece and,
+// for a change, more than that: buttons can be compared directly. Tab walks between the pieces, Esc gives up, and a tick is
+// changed already. Enter presses the button that has the focus and, in a field, counts as `enter`.
+fn next(d Dialog, enter int) ?frame.Event {
+	while true {
+		while e := frame.take_event(d.s) {
+			if e.kind == frame.EV_CLOSE { return frame.Event{kind: frame.EV_COMMAND, a: NO} }
+			if e.kind == frame.EV_SCROLL || e.kind == frame.EV_WHEEL { _scrolled(d, e) }
+			if e.kind == frame.EV_COMMAND || e.kind == frame.EV_TIMER {
+				if e.kind == frame.EV_COMMAND && _kind(d.at[e.a] or 0) & _CHECK != 0 { _toggle(d.at[e.a] or 0) }
+				return e
+			}
+		}
+		_follow_focus(d)
+		m := make([]byte, 48, 0)
+		if frame.GetMessageW(m, 0, 0, 0) <= 0 { return none }
+		if sys.get32(m, 8) == 0x100 && sys.get64(m, 16) == 13 {
+			f := GetFocus()
+			button := f != d.h && f != d.panel && _kind(f) & _BUTTON != 0
+			if button { return frame.Event{kind: frame.EV_COMMAND, a: frame.GetWindowLongPtrW(f, -12)} }
+			// in a field of several lines, Enter is a new line
+			if frame.GetWindowLongPtrW(f, frame.STYLE) & 4 == 0 { return frame.Event{kind: frame.EV_COMMAND, a: enter} }
+		}
+		if IsDialogMessageW(d.h, m) == 0 {
+			frame.TranslateMessage(m)
+			frame.DispatchMessageW(m)
+		}
+	}
+	return none
+}
+
+// A box that was left open cannot hold who waits for it for ever.
+const PATIENCE = 300000
+const _T_WAKE = 1
+const GIVE_UP = 2
+
+// Asks, and waits. A `careful` one is not accepted by accident by somebody who is typing when it appears
+// (nor by a program that waits for such a moment).
+fn ask(f Form) bool {
+	d := open(f) or return false
+	yes := d.at[YES] or 0
+	enter := YES
+	if f.careful {
+		enter = NO
+		_enable(yes, false)
+		SetFocus(d.at[NO] or 0)
+		frame.timer(d.h, _T_WAKE, 1000)
+		frame.timer(d.h, GIVE_UP, PATIENCE)
+	}
+	said := false
+	while e := next(d, enter) {
+		if e.kind == frame.EV_TIMER {
+			if e.a == GIVE_UP { break }
+			// the text may not fit on the screen: until its end was in sight, there is nothing to accept
+			if _at_end(d) {
+				frame.timer(d.h, _T_WAKE, 0)
+				_enable(yes, true)
+			} else { frame.timer(d.h, _T_WAKE, 200) }
+		} else if e.a == NO || (e.a == YES && IsWindowEnabled(yes) != 0) {
+			said = e.a == YES
+			break
+		}
+	}
+	close(d)
+	return said
+}
+
+fn close(d Dialog) {
+	frame.DeleteObject(frame.cell(d.s, _FIELD_BRUSH))
+	for o in [d.font, d.bold, d.small] { frame.DeleteObject(o) }
+	frame.window_free(d.s)
+}

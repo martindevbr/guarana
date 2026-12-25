@@ -3,7 +3,6 @@
 import "std/fs"
 import "../sys"
 
-extern "ole32.dll" fn CoCreateInstance(class ptr, outer int, where int, iid ptr, out ptr) i32
 extern "shell32.dll" fn SHCreateItemFromParsingName(path ptr, bind int, iid ptr, out ptr) i32
 extern "user32.dll" fn MessageBoxW(h int, text ptr, title ptr, kind int) i32
 
@@ -46,9 +45,7 @@ fn _keep(x _Dialog, text str) int {
 fn _dialog(a Ask, class str, iid str, more int) !_Dialog {
 	sys.com_start()
 	at := sys.filled(8, [])
-	code := CoCreateInstance(sys.guid(class), 0, 1, sys.guid(iid), at)
-	if code != 0 { fail sys.why(code) }
-	x := _Dialog{at: sys.get64(at, 0)}
+	x := _Dialog{at: sys.com_create(class, iid)?}
 	// what is usual (asking before a file is replaced), and: only what has a path; the program stays in its own folder
 	sys.com_call(x.at, 9, [_options(x) | 0x48 | more])
 	if a.title != "" { sys.com_call(x.at, 17, [_keep(x, a.title)]) }

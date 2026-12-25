@@ -7,6 +7,7 @@ import "std/math"
 // Its name is what a build for another system says first.
 extern "kernel32.dll" "GetCurrentThreadId" fn guarana_is_for_windows_only_for_now() i32
 extern "ole32.dll" "CoInitializeEx" fn _start(reserved int, mode int) i32
+extern "ole32.dll" "CoCreateInstance" fn _create(class ptr, outer int, where int, iid ptr, out ptr) i32
 extern "ole32.dll" "CoTaskMemFree" fn com_mem_free(p int)
 extern "oleaut32.dll" "DispCallFunc" fn _call(obj int, offset int, kind int, ret int, n int, types ptr, args ptr, out ptr) i32
 extern "kernel32.dll" "LoadLibraryExW" fn _load(name ptr, zero int, flags int) int
@@ -22,6 +23,13 @@ fn com_start() {
 fn guid(text str) []byte {
 	raw := hex_decode(replace(text, "-", "")) or make([]byte, 16, 0)
 	return map([3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15], i => raw[i])
+}
+
+fn com_create(class str, iid str) !int {
+	out := filled(8, [])
+	code := _create(guid(class), 0, 1, guid(iid), out)
+	if code != 0 { fail why(code) }
+	return get64(out, 0)
 }
 
 // A function of a DLL given by its whole path; what that DLL needs comes from its own folder or that of Windows. 0: none.
