@@ -243,10 +243,17 @@ fn _view_ready(s int, c int) {
 }
 
 // Where people get WebView2 when it is missing. Windows 11 has it.
+const _ENGINE = "\\EBWebView\\x64\\EmbeddedBrowserWebView.dll"
 const WEBVIEW2 = "https://developer.microsoft.com/microsoft-edge/webview2/"
 
-// The folder of the installed WebView2, whose last part is its version; "" when there is none.
+// The folder of the installed WebView2, whose last part is its version; "" when there is none. As in Microsoft's loader,
+// the variable WEBVIEW2_BROWSER_EXECUTABLE_FOLDER names another one.
 fn engine() str {
+	other := env("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER") or ""
+	if other != "" {
+		if _whole_path(other) && exists(other + _ENGINE) { return other }
+		return ""
+	}
 	key := "Microsoft\\EdgeUpdate\\ClientState\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 	at := sys.reg_text(sys.MACHINE, "SOFTWARE\\WOW6432Node\\" + key, "EBWebView")
 	if at != "" { return at }
@@ -269,7 +276,7 @@ fn _view_open(s int, data str, loader str, port int) ! {
 	} else {
 		at := engine()
 		if at == "" { fail "This program needs Microsoft Edge WebView2, which is not installed. It is at ${WEBVIEW2}" }
-		call = sys.function_of("${at}\\EBWebView\\x64\\EmbeddedBrowserWebView.dll", "CreateWebViewEnvironmentWithOptionsInternal")
+		call = sys.function_of(at + _ENGINE, "CreateWebViewEnvironmentWithOptionsInternal")
 		if call == 0 { fail "The Microsoft Edge WebView2 in ${at} cannot be opened: it is damaged or newer than this program knows. A new one is at ${WEBVIEW2}" }
 		args = [1, 0, d, args[2], args[3]]
 	}

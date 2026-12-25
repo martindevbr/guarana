@@ -26,10 +26,12 @@ fn _put(key str, name str, kind int, v []byte) bool { return _set(USER, wide(key
 
 // Deletes a key with what is in it. An empty one would delete all that belongs to the person: a key needs two parts.
 fn reg_drop(key str) {
-	if len(filter(split(key, "\\"), p => p != "")) < 2 { return }
+	if !_deep(key) { return }
 	_drop_tree(USER, wide(key))
 	_drop_key(USER, wide(key))
 }
+
+fn _deep(key str) bool { return len(filter(split(key, "\\"), p => p != "")) >= 2 }
 
 fn reg_drop_value(key str, name str) { _drop_value(USER, wide(key), wide(name)) }
 
@@ -41,9 +43,7 @@ test "registry" {
 	assert reg_text(USER, k + "\\x", "") == "ação" && reg_text(USER, k, "n") == "v"
 	reg_drop_value(k, "n")
 	assert reg_text(USER, k, "n") == ""
-	reg_drop("Software")
-	reg_drop("\\Software\\")
-	assert reg_text(USER, k + "\\x", "") == "ação"
+	assert _deep(k) && !_deep("Software") && !_deep("\\Software\\") && !_deep("")
 	reg_drop(k)
 	assert reg_text(USER, k + "\\x", "") == ""
 }
