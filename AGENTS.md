@@ -8,7 +8,7 @@ guarana.on(w, "save", (n Note) => { write_file(n.path, n.text)?  return true })
 guarana.run(w)?                            shows it, until it is closed
 ```
 
-Options, all may be left out: title; html, or url (a server of the program); files by address; home (folder below %LOCALAPPDATA% or whole path; default the name of the exe); width, height, least_width, least_height (points); frameless; dark; back "#RRGGBB"; wait (shown when the page calls guarana.window.show()); popups; devtools; place, script, loader (whole path of WebView2Loader.dll), silent (no error box), hidden and debug_port (for tests).
+Options, all may be left out: title; class (its name for other programs); html, or url (a server of the program); files by address; home (folder below %LOCALAPPDATA% or whole path; default the name of the exe); width, height, least_width, least_height (points); frameless; dark; back "#RRGGBB"; wait (shown when the page calls guarana.window.show()); popups; devtools; place, script, loader (whole path of WebView2Loader.dll), silent (no error box), hidden and debug_port (for tests).
 
 ```
 on(w, name, f)              f takes one value (struct, str, int, Json...) and gives one; `?` and `fail` reach the page
@@ -32,23 +32,22 @@ guarana.on('event', value => ...)          'window' tells {max: true} by itself
 guarana.window.drag() resize('se') minimize() maximize() full(true) close() show()       drag and resize on mousedown
 ```
 
-Packages of their own:
+Packages of their own, `import "github.com/martindevbr/guarana/dialogs"` and so on:
 
 ```
-import "github.com/martindevbr/guarana/dialogs"
 dialogs.open_file(dialogs.Ask{owner: w.handle, title: "", folder: "", name: "", kinds: ["Text", "*.txt;*.md"], extension: "txt"}) !?str
 dialogs.save_file(ask)  open_folder(ask)   none when the person gives up
 dialogs.message(w.handle, "Title", "Text")   dialogs.ask(w.handle, "Title", "Delete it?", true) bool     true: Enter is "no"
-
-import "github.com/martindevbr/guarana/tray"
 t := tray.add(w.loop, tray.Icon{tip: "Notes", menu: ["Show", "-", "Quit"]}, n => ...)?        n from 1; a click is 1
 tray.notify(t, "Title", "Text")   tray.retip(t)   tray.dismiss(t)   t.shown false: no taskbar took it
-
-import "github.com/martindevbr/guarana/single"
 if !single.first(w.loop, "my-program", s => guarana.show(w))? { return }     s.args and s.dir of the later start: check them
-
-import "github.com/martindevbr/guarana/stamp"        in a program of its own, after `lychee build`
-stamp.program("notes.exe", stamp.About{name: "Notes", description: "", company: "", copyright: "", version: "1.0.0", icon: "notes.ico"})?
+stamp.program("notes.exe", stamp.About{name: "Notes", description: "", company: "", copyright: "", version: "1.0.0", icon: "notes.ico"})?       in a program of its own, after `lychee build`
+forms.ask(forms.Form{caption: "", title: "Delete it?", parts: [forms.Part{text: "..."}], yes: "Delete", no: "Keep", careful: true, look: forms.Look{dark: true, near: w.handle}}) bool     drawn by Windows: no page can read or press it
+d := forms.open(form)?    e := forms.next(d, forms.YES)    e.a: YES, NO or the id of a button    forms.dismiss(d)
+Part kind: TEXT FIELD TALL CHECK BUTTONS; d.at[id] is the piece: field_wide(h) (UTF-16; clipboard.wipe it), is_checked(d, id), say(d, "wrong")
+shell.open(what) bool   reveal(path)   folder(shell.DESKTOP | START_MENU)   shortcut("C:\\..\\Name.lnk", exe, "about")?
+shell.offer(shell.Kind{id: "Notes.Text", name: "Note", program: "Notes", exe: exe, command: "\"%1\"", extensions: [".txt"]})   "Open with"; withdraw(kind)
+b := clipboard.read()   UTF-16 bytes that clipboard.wipe(b) erases   clear()   version() changes with every copy
 ```
 
 Rules:

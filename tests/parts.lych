@@ -1,9 +1,11 @@
-// Tray, one instance, dialogs and texts from other threads, without a page. It opens boxes: run it on a desktop of its own.
+// Tray, one instance, dialogs, boxes with fields and texts from other threads, without a page. It opens boxes: run it on a desktop of its own.
 //   lychee run tests/parts.lych
 
 import "std/fs"
 import "std/proc"
+import "../clipboard"
 import "../dialogs"
+import "../forms"
 import "../frame"
 import "../single"
 import "../sys"
@@ -60,6 +62,41 @@ fn _press(id int) {
 
 fn _nothing(h int, what int, a int, b int) int { return frame.on_basic(frame.GetWindowLongPtrW(h, frame.OURS), h, what, a, b) }
 
+// Presses the button "yes" of a box, `after` ms from when it is there; then "no".
+fn _accept(after int) {
+	h := _window_of("GuaranaForm")
+	sleep(after)
+	frame.PostMessageW(h, frame.EV_COMMAND, forms.YES, 0)
+	sleep(300)
+	frame.PostMessageW(h, frame.EV_COMMAND, forms.NO, 0)
+}
+
+fn _forms(bad []str) ! {
+	parts := [forms.Part{text: "Words"}, forms.Part{kind: forms.FIELD, id: 10, text: "Name", value: "ana"}, forms.Part{kind: forms.FIELD, id: 11, text: "Password", hidden: true}, forms.Part{kind: forms.CHECK, id: 12, text: "Keep"}]
+	d := forms.open(forms.Form{caption: "Test", title: "Sign in", parts: parts, yes: "Yes", no: "No", tells: true, look: forms.Look{}})?
+	field := d.at[11] or 0
+	_check(bad, "a field starts with its value", sys.narrow_at(forms.field_wide(d.at[10] or 0), 0) == "ana")
+	frame.SetWindowTextW(field, sys.wide("çegredo"))
+	b := forms.field_wide(field)
+	_check(bad, "a field gives its text", sys.narrow_at(b, 0) == "çegredo")
+	clipboard.wipe(b)
+	_check(bad, "and its bytes can be erased", all(b, x => x == 0))
+	frame.PostMessageW(d.h, frame.EV_COMMAND, 12, d.at[12] or 0)
+	frame.PostMessageW(d.h, frame.EV_COMMAND, forms.YES, 0)
+	seen := make([]int, 0)
+	while e := forms.next(d, forms.YES) {
+		if e.kind == frame.EV_COMMAND && (e.a == 12 || e.a == forms.YES) { append(seen, e.a) }
+		if e.a == forms.YES { break }
+	}
+	_check(bad, "a tick and a button ${seen}", forms.is_checked(d, 12) && seen == [12, forms.YES])
+	forms.dismiss(d)
+	careful := forms.Form{caption: "Test", title: "Delete it?", yes: "Delete", no: "Keep", careful: true, look: forms.Look{}}
+	spawn(_accept, 0)
+	_check(bad, "a careful box does not accept at once", !forms.ask(careful))
+	spawn(_accept, 1600)
+	_check(bad, "but later", forms.ask(careful))
+}
+
 fn main() ! {
 	l := frame.Loop{}
 	if len(args()) > 0 {
@@ -109,6 +146,7 @@ fn main() ! {
 	_check(bad, "yes", dialogs.ask(0, "Title", "Really?", false))
 	spawn(_press, 7)
 	_check(bad, "no", !dialogs.ask(0, "Title", "Really?", true))
+	_forms(bad)?
 	delete_tree(dir)?
 	println("parts: ${len(bad)} failed ${bad}")
 	if len(bad) > 0 { exit(1) }

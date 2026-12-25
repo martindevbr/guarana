@@ -1,4 +1,5 @@
-// What a program does with the Explorer: open something, show a file, be offered in "Open with", shortcuts. All for this person only: nothing here needs an administrator.
+// What a program does with the Explorer: open something, show a file, be offered in "Open with", shortcuts. All for this
+// person only: nothing here needs an administrator.
 
 import "std/fs"
 import "../sys"

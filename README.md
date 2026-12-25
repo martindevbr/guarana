@@ -24,13 +24,13 @@ fn main() ! {
 
 In `hello.html`: `sum.value = await guarana.call('add', { a: 2, b: 3 })`.
 
-`lychee add github.com/martindevbr/guarana@v0.1.0` adds it; `lychee build hello.lych` writes the program.
+`lychee add github.com/martindevbr/guarana@v0.2.0` adds it; `lychee build hello.lych` writes the program.
 
 - **Calls both ways, with types.** A call reads its value as the type that your function takes. An error of the function, an index out of range too, is an exception in the page and does not end the program.
 - **No server, no open port.** The page and its files come out of the program itself.
 - **Closed to others.** Only your page is heard: not a frame, nor another site. It cannot leave its site; links go to the browser of the person.
 - **What a window should do by itself:** it remembers size and place, comes back when its screen is gone, follows the scale of every screen, and reloads a page that crashed.
-- **Pay for what you import:** `guarana/dialogs`, `guarana/tray`, `guarana/single` (one instance) and `guarana/stamp` (icon, version, no console window) are packages of their own.
+- **Pay for what you import:** `guarana/dialogs`, `guarana/tray`, `guarana/single` (one instance) `guarana/stamp` (icon, version, no console window), `guarana/forms` (questions and password fields that no page can reach), `guarana/shell` ("Open with", shortcuts) and `guarana/clipboard` are packages of their own.
 
 [AGENTS.md](AGENTS.md) is the whole reference. [examples/notes](examples/notes) is a small editor with all of it.
 
