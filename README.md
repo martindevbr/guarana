@@ -8,7 +8,7 @@
 
 # Guarana
 
-Windows desktop programs in [Lychee](https://github.com/martindevbr/lychee): a window that shows your web page and answers its calls. One file of about 200 KB, nothing beside it.
+Windows desktop programs in [Lychee](https://github.com/martindevbr/lychee): a window that shows your web page and answers its calls. The program is one file, 199 KB for the example below.
 
 ```
 import "github.com/martindevbr/guarana"
@@ -36,7 +36,16 @@ In `hello.html`: `sum.value = await guarana.call('add', { a: 2, b: 3 })`.
 
 ## Measured
 
-MEASURED
+The program above, on one desktop (Ryzen 5 5600GT, Windows 11, WebView2 159), median of five starts that were not the first:
+
+| | |
+|---|---|
+| Program | 199 KB, one file |
+| Start until the page has its title | 0.52 s; the first start took 0.7 to 2.8 s |
+| Private memory | 2.2 MB for the program, 68 MB with the processes of WebView2 |
+| Processes | 7, of which 6 are WebView2 |
+
+WebView2 is what costs memory and time here. When the computer is busy it may need seconds to begin. Other frameworks were not measured; Tauri [says](https://v2.tauri.app/start/) that its smallest program can be under 600 KB.
 
 ## WebView2, without its DLL
 

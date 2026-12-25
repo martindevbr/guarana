@@ -8,7 +8,7 @@ import "std/json"
 import "std/proc"
 import "std/ws"
 
-struct _Target { url str  webSocketDebuggerUrl str  type str }
+struct _Target { webSocketDebuggerUrl str  title str  type str }
 
 fn _ask(ws Ws, method str, params str) !Json {
 	ws_send(ws, "{\"id\":1,\"method\":\"${method}\",\"params\":${params}}")?
@@ -25,13 +25,14 @@ fn _js(ws Ws, code str) !str {
 	return json_text(json_get(v, "value") or v)
 }
 
+// Only when it has its title: before, the empty document that it replaces would answer.
 fn _page(p Proc, port str) !Ws {
 	for _ in 0..200 {
 		if proc_wait(p, 50) != none { fail "the program ended" }
 		r := http_get("http://127.0.0.1:${port}/json") or continue
 		list := json_decode[[]_Target](r.body) or continue
 		for t in list {
-			if t.type == "page" && starts_with(t.url, "https://app.localhost") { return ws_connect(t.webSocketDebuggerUrl)? }
+			if t.type == "page" && t.title == "Notes" { return ws_connect(t.webSocketDebuggerUrl)? }
 		}
 	}
 	fail "no page"

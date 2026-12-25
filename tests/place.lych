@@ -57,7 +57,7 @@ fn main() ! {
 		sleep(500)
 		if _rect(h) != [120, 90, 760, 570] { append(bad, "place under maximized ${_rect(h)}") }
 	})?
-	file := path_join(path_join(home, "hello"), "window.json")
+	file := path_join(path_join(home, replace(path_name(args()[0]), ".exe", "")), "window.json")
 	for odd in ["{\"x\":90000,\"y\":90000,\"w\":800,\"h\":600,\"max\":false}", "{\"x\":1e300}", "[", "{\"x\":0,\"y\":0,\"w\":-9223372036854775808,\"h\":1,\"max\":false}"] {
 		write_file(file, odd)?
 		_open(home, h => {

@@ -11,7 +11,7 @@ extern "user32.dll" fn FindWindowW(class ptr, title int) int
 extern "user32.dll" fn PostMessageW(h int, m int, a int, b int) i32
 extern "user32.dll" fn GetWindowTextA(h int, b ptr, n int) i32
 
-struct _Target { url str  webSocketDebuggerUrl str  type str }
+struct _Target { webSocketDebuggerUrl str  title str  type str }
 
 fn _ask(ws Ws, method str, params str) str {
 	ws_send(ws, "{\"id\":1,\"method\":\"${method}\",\"params\":${params}}") catch e { return "send: ${e}" }
@@ -30,13 +30,14 @@ fn _js(ws Ws, code str) str {
 	return json_text(json_get(r, "value") or r)
 }
 
+// Only when it has its title: before, the empty document that it replaces would answer.
 fn _page(p Proc, port str) !Ws {
 	for _ in 0..200 {
 		if proc_wait(p, 50) != none { fail "the program ended" }
 		r := http_get("http://127.0.0.1:${port}/json") or continue
 		list := json_decode[[]_Target](r.body) or continue
 		for t in list {
-			if t.type == "page" && starts_with(t.url, "https://app.localhost") { return ws_connect(t.webSocketDebuggerUrl)? }
+			if t.type == "page" && t.title == "Probe page" { return ws_connect(t.webSocketDebuggerUrl)? }
 		}
 	}
 	fail "no page"

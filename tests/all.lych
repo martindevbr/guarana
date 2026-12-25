@@ -28,7 +28,7 @@ fn _drive(name str, program str) ! {
 
 fn _units() ! {
 	for p in [".", "sys", "frame", "tray", "dialogs", "single", "stamp"] { println("${p}: ${trim(_lychee(["test", p])?)}") }
-	_lychee(["fmt", "--check", "."])?
+	for f in filter(list_dir(".")?, f => (ends_with(f, ".lych") || contains(["sys", "frame", "tray", "dialogs", "single", "stamp", "tests", "examples"], f))) { _lychee(["fmt", "--check", f])? }
 }
 
 fn _parts() ! {
