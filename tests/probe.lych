@@ -1,0 +1,25 @@
+// The program that tests/window.lych drives.
+
+import "std/json"
+import "../../guarana"
+
+struct Pair { a int  b int }
+
+fn main() ! {
+	w := guarana.window(guarana.Options{title: "Probe", name: "probe", hidden: true, devtools: true, back: "#0F1A2E", html: embed("probe.html"), files: {"/app.js": "window.loaded = 'ação'", "/data.json": "{\"n\": 1}"}})?
+	hits := [0]
+	guarana.on(w, "add", (p Pair) => p.a + p.b)
+	guarana.on(w, "at", (i int) => [10, 20, 30][i])
+	guarana.on(w, "echo", (s str) => s)
+	guarana.on(w, "hit", (_n Json) => {
+		hits[0] += 1
+		return hits[0]
+	})
+	guarana.on(w, "refuse", fn(s str) !int { fail "not ${s}" })
+	guarana.on(w, "tell", (n int) => {
+		for i in 0..n { guarana.emit(w, "tick", Pair{a: i, b: 2 * i}) }
+		return n
+	})
+	guarana.run(w)?
+	println("closed")
+}

@@ -1,0 +1,94 @@
+// Opens a program of guarana outside of the screen and drives its page through the debugging port of WebView2.
+//   lychee run tests/window.lych <probe.exe> [port]
+
+import "std/fs"
+import "std/http"
+import "std/json"
+import "std/proc"
+import "std/ws"
+
+extern "user32.dll" fn FindWindowW(class ptr, title int) int
+extern "user32.dll" fn PostMessageW(h int, m int, a int, b int) i32
+extern "user32.dll" fn GetWindowTextA(h int, b ptr, n int) i32
+
+struct _Target { url str  webSocketDebuggerUrl str  type str }
+
+fn _js(ws Ws, code str) str {
+	ws_send(ws, "{\"id\":1,\"method\":\"Runtime.evaluate\",\"params\":{\"awaitPromise\":true,\"returnByValue\":true,\"expression\":${json_encode(code)}}}") catch e { return "send: ${e}" }
+	text := ws_read(ws) catch e { return "read: ${e}" }
+	j := json_parse(text) or return text
+	r := json_get(json_get(j, "result") or JNull, "result") or return text
+	return json_text(json_get(r, "value") or r)
+}
+
+fn _page(p Proc, port str) !Ws {
+	for _ in 0..200 {
+		if proc_wait(p, 50) != none { fail "the program ended" }
+		r := http_get("http://127.0.0.1:${port}/json") or continue
+		list := json_decode[[]_Target](r.body) or continue
+		for t in list {
+			if t.type == "page" && starts_with(t.url, "https://app.localhost") { return ws_connect(t.webSocketDebuggerUrl)? }
+		}
+	}
+	fail "no page"
+}
+
+fn _checks(ws Ws, bad []str) {
+	for c in [
+		["the page is there", "document.title", "\"Probe page\""],
+		["a file of the program", "window.loaded", "\"ação\""],
+		["fetch", "fetch('/data.json').then(r => r.json()).then(j => j.n)", "1"],
+		["a file that is not there", "fetch('/none.txt').then(r => r.status)", "404"],
+		["a call", "guarana.call('add', {a: 2, b: 40})", "42"],
+		["many at once", "Promise.all([...Array(500)].map((_, i) => guarana.call('add', {a: i, b: 1}))).then(l => l.every((x, i) => x === i + 1))", "true"],
+		["accents and signs", "guarana.call('echo', 'ação \\u0000 \\n 😀 \"').then(s => s === 'ação \\u0000 \\n 😀 \"')", "true"],
+		["a megabyte", "guarana.call('echo', 'x'.repeat(1e6)).then(s => s.length)", "1000000"],
+		["an error of the program", "guarana.call('refuse', 'today').catch(e => e.message)", "\"not today\""],
+		["a wrong value", "guarana.call('add', {a: 'x'}).catch(e => e.message.length > 5)", "true"],
+		["an unknown call", "guarana.call('none').catch(e => e.message)", "\"no such call: none\""],
+		["an index out of range does not end it", "guarana.call('at', 9).catch(e => e.message.startsWith('trap'))", "true"],
+		["after it", "guarana.call('at', 2)", "30"],
+		["events", "guarana.call('tell', 3).then(() => new Promise(r => setTimeout(() => r(ticks.join()), 100)))", "\"0,3,6\""],
+		["rubbish", "chrome.webview.postMessage('{'); chrome.webview.postMessage(''); chrome.webview.postMessage({x: 1}); guarana.call('at', 0)", "10"],
+		["a frame of nobody is not heard", "window.posted && guarana.call('hit')", "1"],
+		["storage", "localStorage.setItem('a', '1'); localStorage.getItem('a')", "\"1\""],
+		["no window of the browser", "window.open('/') === null", "true"],
+		["another site stays out", "location.href = 'https://example.invalid/'; new Promise(r => setTimeout(() => r(location.host), 300))", "\"app.localhost\""],
+	] {
+		got := _js(ws, c[1])
+		if got == c[2] { println("ok      ${c[0]}") } else {
+			println("FAILED  ${c[0]}: ${got[..min(300, len(got))]}")
+			append(bad, c[0])
+		}
+	}
+}
+
+fn main() ! {
+	port := "9377"
+	if len(args()) > 1 { port = args()[1] }
+	home := make_temp_dir()?
+	out := path_join(home, "out.txt")
+	p := proc_start([args()[0]], RunOptions{output: out, joined: true, env: {"LOCALAPPDATA": home, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=${port}"}})?
+	bad := make([]str, 0)
+	ws := _page(p, port) catch e {
+		proc_stop(p, 0)
+		println(read_file(out) or "")
+		fail e
+	}
+	_checks(ws, bad)
+	h := FindWindowW(bytes("G\x00u\x00a\x00r\x00a\x00n\x00a\x00\x00\x00"), 0)
+	b := make([]byte, 100, 0)
+	if str(b[..GetWindowTextA(h, b, 100)]) != "Probe page" { append(bad, "title of the window") }
+	PostMessageW(h, 0x10, 0, 0)
+	if (proc_wait(p, 8000) or -1) != 0 { append(bad, "it ends when closed") }
+	proc_stop(p, 0)
+	if !contains(read_file(out) or "", "closed") { append(bad, "run comes back") }
+	for _ in 0..20 {
+		sleep(300)
+		delete_tree(home) catch _e { continue }
+		break
+	}
+	if file_exists(home) { append(bad, "the browser ends with it") }
+	println("window: ${len(bad)} failed ${bad}")
+	if len(bad) > 0 { exit(1) }
+}

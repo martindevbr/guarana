@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Hello</title>
+<style>body { font: 16px system-ui; margin: 40px } input { width: 5em; font: inherit }</style>
+<h1>Two numbers, added by Lychee</h1>
+<input id="a" type="number" value="2"> + <input id="b" type="number" value="3"> = <output id="sum">?</output>
+<script>
+  const show = async () => { sum.value = await guarana.call('add', { a: +a.value, b: +b.value }).catch(e => e.message) };
+  a.oninput = b.oninput = show;
+  show();
+</script>

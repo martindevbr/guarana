@@ -1,0 +1,5 @@
+<!doctype html>
+<title>Probe page</title>
+<script src="/app.js"></script>
+<script>window.ticks = []; guarana.on('tick', t => ticks.push(t.a + t.b))</script>
+<iframe srcdoc="<script>try { chrome.webview.postMessage(JSON.stringify({ id: 1, name: 'hit', arg: null })); parent.posted = true } catch (e) { }</script>"></iframe>

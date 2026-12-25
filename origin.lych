@@ -1,0 +1,42 @@
+// To which site an address belongs. Comparing the start of the text would take "https://app.localhost@other.site".
+
+// "http://127.0.0.1:4790/x?y" gives "http://127.0.0.1:4790"; "" for what has no origin or is not http.
+fn origin_of(address str) str {
+	u := address
+	if starts_with(u, "blob:") { u = u[5..] }
+	cut := find(u, "://")
+	if cut < 0 { return "" }
+	scheme := lower(u[..cut])
+	if scheme != "http" && scheme != "https" { return "" }
+	rest := u[cut + 3..]
+	end := 0
+	while end < len(rest) && !contains("/?#\\", chr(rest[end])) { end += 1 }
+	host := lower(rest[..end])
+	host = host[find_last(host, "@") + 1..]
+	usual := ":80"
+	if scheme == "https" { usual = ":443" }
+	if ends_with(host, usual) { host = host[..len(host) - len(usual)] }
+	if host == "" || !all(bytes(host), c => (is_letter(c) || is_digit(c) || contains(".-_:[]", chr(c)))) { return "" }
+	return "${scheme}://${host}"
+}
+
+// May it go to the browser? Other schemes (file:, ms-msdt:...) would start programs from a link.
+fn may_open(address str) bool {
+	if !all(bytes(address), c => (c > 32 && c != 127 && c != '"')) || len(address) > 4000 { return false }
+	if starts_with(address, "blob:") { return false }
+	return origin_of(address) != "" || (starts_with(lower(address), "mailto:") && len(address) < 1000)
+}
+
+test "origins" {
+	assert origin_of("HTTP://127.0.0.1:4790?doc=C%3A%5Ca.csv") == "http://127.0.0.1:4790"
+	assert origin_of("https://a.localhost@evil.com/") == "https://evil.com"
+	assert origin_of("http://evil.com\\@127.0.0.1:4790/") == "http://evil.com"
+	assert origin_of("blob:http://127.0.0.1:4790/abc") == "http://127.0.0.1:4790"
+	assert origin_of("https://x.com:443/a") == "https://x.com" && origin_of("http://[::1]:80") == "http://[::1]"
+	for bad in ["about:blank", "", "file:///C:/x", "data:text/html,x", "javascript:alert(1)", "http://", "http://a b/"] { assert origin_of(bad) == "" }
+}
+
+test "what goes to the browser" {
+	for good in ["https://x.com/a?b=c#d", "http://127.0.0.1:3000", "mailto:a@b.com"] { assert may_open(good) }
+	for bad in ["file:///C:/Windows/System32/calc.exe", "C:\\x.exe", "ms-msdt:/id", "search-ms:query=x", "\\\\srv\\x", "javascript:1", "https://x.com/\" --load", "https://x.com/a b", "blob:http://a/b", "", "-x"] { assert !may_open(bad) }
+}

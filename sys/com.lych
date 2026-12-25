@@ -1,0 +1,117 @@
+// Calls to COM objects and to addresses. The language calls functions of a DLL by name only; Windows has a function that
+// calls an address for us (DispCallFunc, made for the script languages).
+
+import "std/encoding"
+import "std/math"
+
+// Its name is what a build for another system says first.
+extern "kernel32.dll" "GetCurrentThreadId" fn guarana_is_for_windows_only_for_now() i32
+extern "ole32.dll" "CoInitializeEx" fn _start(reserved int, mode int) i32
+extern "ole32.dll" "CoTaskMemFree" fn _free(p int)
+extern "oleaut32.dll" "DispCallFunc" fn _call(obj int, offset int, kind int, ret int, n int, types ptr, args ptr, out ptr) i32
+extern "kernel32.dll" "LoadLibraryExW" fn _load(name ptr, zero int, flags int) int
+extern "kernel32.dll" "GetProcAddress" fn _address(lib int, name ptr) int
+
+// Once per thread; again does no harm.
+fn com_start() {
+	guarana_is_for_windows_only_for_now()
+	_start(0, 2)
+}
+
+// "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" as the 16 bytes that Windows expects.
+fn guid(text str) []byte {
+	raw := hex_decode(replace(text, "-", "")) or make([]byte, 16, 0)
+	return map([3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15], i => raw[i])
+}
+
+// A function of a DLL given by its whole path; what that DLL needs comes from its own folder or that of Windows. 0: none.
+fn function_of(path str, name str) int {
+	lib := _load(wide(path), 0, 0x900)
+	if lib == 0 { return 0 }
+	return _address(lib, name + "\x00")
+}
+
+// Calls an address (no object) or the method `at` bytes into the table of `obj`. `kind` 20: numbers and addresses; 5:
+// floating point, which goes in other registers. The answer has 64 bits.
+fn _invoke(obj int, at int, kind int, values []int) int {
+	n := len(values)
+	types := make([]byte, 2 * n + 2, 0)
+	block := reserve(24 * n + 24)
+	where := make([]byte, 8 * n + 8, 0)
+	for i, v in values {
+		types[2 * i] = byte(kind)
+		poke(block + 24 * i, filled(16, [0, kind, 8, v]))
+		put64(where, 8 * i, block + 24 * i)
+	}
+	out := make([]byte, 24, 0)
+	code := _call(obj, at, 4, 20, n, types, where, out)
+	release(block)
+	if code != 0 { return code }
+	return get64(out, 8)
+}
+
+fn call_at(at int, args []int) int { return _invoke(0, at, 20, args) & 0xffffffff }
+
+// The method number `slot` of the table of `obj`, the three of IUnknown counted. Without an object: a failed call.
+fn com_call(obj int, slot int, args []int) int {
+	if obj == 0 { return 0x80004003 }
+	return _invoke(obj, 8 * slot, 20, args) & 0xffffffff
+}
+
+fn com_real(obj int, slot int, v float) {
+	if obj != 0 { _invoke(obj, 8 * slot, 5, [float_bits(v)]) }
+}
+
+// A method whose last argument is the place of the answer. 0 when it failed.
+fn com_out(obj int, slot int, args []int) int {
+	p := reserve(8)
+	all_ := args[..]
+	append(all_, p)
+	code := com_call(obj, slot, all_)
+	v := read64(p)
+	release(p)
+	if code != 0 { return 0 }
+	return v
+}
+
+fn com_free(obj int) { com_call(obj, 2, []) }
+
+// A method that takes a text; if it wants something more, that is a zero.
+fn com_text(obj int, slot int, s str) int {
+	p := held(s)
+	r := com_call(obj, slot, [p, 0])
+	release(p)
+	return r
+}
+
+// A method that answers with a text.
+fn com_read(obj int, slot int) str {
+	p := com_out(obj, slot, [])
+	s := text_at(p)
+	if p != 0 { _free(p) }
+	return s
+}
+
+// The same object by another interface; 0 when it does not have it.
+fn com_as(obj int, iid str) int {
+	id := held_bytes(guid(iid))
+	r := com_out(obj, 0, [id])
+	release(id)
+	return r
+}
+
+// Sets values through another interface of the object: [method, value, method, value...]. An old one may lack it.
+fn com_set(obj int, iid str, pairs []int) {
+	o := com_as(obj, iid)
+	for i in 0..len(pairs) / 2 { com_call(o, pairs[2 * i], [pairs[2 * i + 1]]) }
+	com_free(o)
+}
+
+test "a function by its address" {
+	k := "${env("SystemRoot") or ""}\\System32\\kernel32.dll"
+	assert function_of(k, "NoSuchThing") == 0 && function_of("C:\\not-there.dll", "x") == 0
+	p := held("ação")
+	assert call_at(function_of(k, "lstrlenW"), [p]) == 4
+	release(p)
+	assert guid("00000000-0000-0000-c000-000000000046")[8] == 0xc0 && guid("01020304-0000-0000-0000-000000000000")[0] == 4
+}

@@ -1,0 +1,71 @@
+// Size, place and maximized come back at the next start. The window is seen: run it on a desktop of its own.
+//   lychee run tests/place.lych <hello.exe>
+
+import "std/fs"
+import "std/proc"
+
+extern "user32.dll" fn FindWindowW(class ptr, title int) int
+extern "user32.dll" fn IsWindowVisible(h int) i32
+extern "user32.dll" fn IsZoomed(h int) i32
+extern "user32.dll" fn ShowWindow(h int, how int) i32
+extern "user32.dll" fn SetWindowPos(h int, after int, x int, y int, w int, hh int, flags int) i32
+extern "user32.dll" fn GetWindowRect(h int, r ptr) i32
+extern "user32.dll" fn PostMessageW(h int, m int, a int, b int) i32
+
+// Opens the program, waits for its window, and closes it after `f`.
+fn _open(home str, f fn(int)) ! {
+	p := proc_start([args()[0]], RunOptions{joined: true, env: {"LOCALAPPDATA": home}})?
+	h := 0
+	for _ in 0..200 {
+		h = FindWindowW(bytes("G\x00u\x00a\x00r\x00a\x00n\x00a\x00\x00\x00"), 0)
+		if h != 0 && IsWindowVisible(h) != 0 { break }
+		if proc_wait(p, 50) != none { break }
+	}
+	sleep(300)
+	f(h)
+	sleep(1200)
+	PostMessageW(h, 0x10, 0, 0)
+	code := proc_wait(p, 8000)
+	proc_stop(p, 0)
+	if code != 0 { fail "it ended with ${code}" }
+	sleep(1500)
+}
+
+fn _rect(h int) []int {
+	b := make([]byte, 16, 0)
+	SetProcessDpiAwarenessContext(-4)
+	GetWindowRect(h, b)
+	return map([0, 4, 8, 12], i => int(b[i]) | int(b[i + 1]) << 8)
+}
+
+extern "user32.dll" fn SetProcessDpiAwarenessContext(c int) i32
+
+fn main() ! {
+	home := make_temp_dir()?
+	bad := make([]str, 0)
+	_open(home, h => {
+		println("first ${_rect(h)}")
+		SetWindowPos(h, 0, 120, 90, 640, 480, 0x14)
+	})?
+	_open(home, h => {
+		if _rect(h) != [120, 90, 760, 570] { append(bad, "place ${_rect(h)}") }
+		ShowWindow(h, 3)
+	})?
+	_open(home, h => {
+		if IsZoomed(h) == 0 { append(bad, "maximized") }
+		ShowWindow(h, 9)
+		sleep(500)
+		if _rect(h) != [120, 90, 760, 570] { append(bad, "place under maximized ${_rect(h)}") }
+	})?
+	file := path_join(path_join(home, "hello"), "window.json")
+	for odd in ["{\"x\":90000,\"y\":90000,\"w\":800,\"h\":600,\"max\":false}", "{\"x\":1e300}", "[", "{\"x\":0,\"y\":0,\"w\":-9223372036854775808,\"h\":1,\"max\":false}"] {
+		write_file(file, odd)?
+		_open(home, h => {
+			r := _rect(h)
+			if r[0] > 5000 || r[2] - r[0] < 300 { append(bad, "after ${odd}: ${r}") }
+		})?
+	}
+	delete_tree(home)?
+	println("place: ${len(bad)} failed ${bad}")
+	if len(bad) > 0 { exit(1) }
+}

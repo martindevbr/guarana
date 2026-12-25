@@ -1,0 +1,193 @@
+// A window that shows a page and answers its calls. For Windows only, for now: `lychee check --target linux` says so.
+
+import "std/encoding"
+import "std/fs"
+import "std/json"
+import "std/web"
+import "sys"
+
+extern "shell32.dll" fn ShellExecuteW(owner int, verb ptr, what ptr, args ptr, dir int, show int) int
+
+struct Options {
+	title str
+	// the page: its text, or the address of a server of the program
+	html str
+	url str
+	// what the page loads from the program itself, by address: {"/app.js": embed("app.js")}
+	files map[str]str
+	// the folder below %LOCALAPPDATA% for the data of the page and the place of the window; without it, the name of the exe
+	name str
+	// in points of 96 to an inch; 0: 1000 x 700, and at least 320 x 240
+	width int
+	height int
+	least_width int
+	least_height int
+	// the frame, and what is seen before the page has painted ("#RRGGBB"; without it, white)
+	dark bool
+	back str
+	devtools bool
+	// for tests: outside of the screen, without the focus
+	hidden bool
+}
+
+struct Window {
+	at int
+	handle int
+	options Options
+	home str
+	origin str
+	calls map[str]fn(str) !str
+	shown bool
+	max bool
+	crashes int
+}
+
+struct _Place { x int  y int  w int  h int  max bool }
+
+struct _Call { id int  name str  arg Json }
+
+const _T_SAVE = 1
+const _T_SHOW = 2
+
+// Makes the window; `run` shows it.
+fn window(o Options) !Window {
+	sys.com_start()
+	name := o.name
+	if name == "" { name = replace(path_name(exe_path()), ".exe", "") }
+	w := Window{options: o, at: sys.reserve(_BLOCK), home: path_join(env("LOCALAPPDATA") or ".", name), origin: "https://app.localhost"}
+	if o.url != "" { w.origin = origin_of(o.url) }
+	if w.origin == "" { fail "not an http address: ${o.url}" }
+	make_dir(w.home)?
+	set_cell(w.at, _LEAST_W, _or(o.least_width, 320))
+	set_cell(w.at, _LEAST_H, _or(o.least_height, 240))
+	set_cell(w.at, _BACK, _color_of(o.back))
+	w.handle = _frame(w.at, o.title, o.hidden, _color_of(o.back), o.dark)?
+	return w
+}
+
+fn _or(n int, other int) int {
+	if n > 0 { return n }
+	return other
+}
+
+fn _color_of(text str) int {
+	b := hex_decode(replace(text, "#", "")) or return 0xffffff
+	if len(b) != 3 { return 0xffffff }
+	return int(b[0]) << 16 | int(b[1]) << 8 | int(b[2])
+}
+
+// `guarana.call("name", value)` in the page runs `f` and gives back its answer, or its error as an exception. The value is
+// read as the type that `f` takes. It runs on the thread of the window: longer work goes to a thread of its own.
+fn on[A, B](w Window, name str, f fn(A) !B) { w.calls[name] = text => json_encode(f(json_decode[A](text)?)?) }
+
+// Tells the page: `guarana.on("event", value => ...)`. Only on the thread of the window.
+fn emit[T](w Window, event str, value T) { _post(w, "{\"event\":${json_encode(event)},\"data\":${json_encode(value)}}") }
+
+// Shows the window and answers its page until it is closed.
+fn run(w Window) ! {
+	_first_place(w)
+	_view_open(w.at, path_join(w.home, "WebView2"))?
+	while _pump() {
+		while e := take_event(w.at) {
+			if e.kind == EV_CLOSE || e.kind == EV_LEAVING { _save(w) }
+			if e.kind == EV_CLOSE {
+				close(w)
+				return
+			}
+			_handle(w, e)?
+		}
+	}
+}
+
+fn close(w Window) {
+	_view_close(w.at)
+	_frame_close(w.at)
+}
+
+fn _post(w Window, json str) { sys.com_text(cell(w.at, _VIEW), _POST, json) }
+
+fn _handle(w Window, e Event) ! {
+	if e.kind == EV_READY {
+		o := w.options
+		_view_setup(w.at, o.devtools, embed("page.js"), w.origin, o.url == "")
+		start := o.url
+		if start == "" { start = w.origin + "/" }
+		sys.com_text(cell(w.at, _VIEW), _GO, start)
+		// the window appears when the page has its title; one without, or a slow one, does not hold it back
+		_timer(w.handle, _T_SHOW, 700)
+	} else if e.kind == EV_FAILED { fail "WebView2: ${sys.why(e.a)}" } else if e.kind == EV_ASKED { _serve(w, e) } else if e.kind == EV_MESSAGE {
+		cut := find(e.text, "\n")
+		if origin_of(e.text[..cut]) == w.origin { _answer(w, e.text[cut + 1..]) }
+	} else if e.kind == EV_TITLE {
+		if e.text != "" && !starts_with(e.text, "app.localhost") { SetWindowTextW(w.handle, sys.wide(e.text)) }
+		_show(w)
+	} else if e.kind == EV_OUTSIDE {
+		if may_open(e.text) && !w.options.hidden { ShellExecuteW(0, sys.wide("open"), sys.wide(e.text), "\x00\x00", 0, 1) }
+	} else if (e.kind == EV_MOVED || e.kind == EV_SIZED) && w.shown {
+		_timer(w.handle, _T_SAVE, 800)
+	} else if e.kind == EV_TIMER {
+		_timer(w.handle, e.a, 0)
+		if e.a == _T_SAVE { _save(w) }
+		if e.a == _T_SHOW { _show(w) }
+	} else if e.kind == EV_CRASHED {
+		w.crashes += 1
+		if e.a == 0 || w.crashes > 3 { fail "the page stopped working" }
+		if e.a == 1 { sys.com_call(cell(w.at, _VIEW), _RELOAD, []) }
+	}
+}
+
+// An error of the program in a call, an index out of range for one, reaches the page and does not end the program.
+fn _answer(w Window, text str) {
+	c := json_decode[_Call](text) or return
+	answer := attempt(() => _called(w, c)) catch e {
+		_reply(w, c.id, "error", json_encode(split(e, "\n")[0]))
+		return
+	}
+	_reply(w, c.id, "ok", answer)
+}
+
+fn _reply(w Window, id int, key str, value str) { _post(w, "{\"id\":${id},\"${key}\":${value}}") }
+
+fn _called(w Window, c _Call) !str {
+	f := w.calls[c.name] or fail "no such call: ${c.name}"
+	return f(json_text(c.arg))?
+}
+
+fn _serve(w Window, e Event) {
+	path := e.text[min(len(e.text), len(w.origin))..]
+	path = split(split(path, "?")[0], "#")[0]
+	if path == "/" || path == "" { _view_answer(w.at, e, 200, "text/html; charset=utf-8", w.options.html) } else if body := w.options.files[path] {
+		_view_answer(w.at, e, 200, content_type(path), body)
+	} else { _view_answer(w.at, e, 404, "text/plain", "") }
+}
+
+fn _place_file(w Window) str { return path_join(w.home, "window.json") }
+
+fn _first_place(w Window) {
+	if w.options.hidden { return }
+	r := _centered(w.handle, _or(w.options.width, 1000), _or(w.options.height, 700))
+	// written by hand, or by a screen that is gone, it may be anything
+	p := json_decode[_Place](read_file(_place_file(w)) or "") or _Place{}
+	small := all([p.x, p.y, p.w, p.h], n => (n > -100000 && n < 100000))
+	if small && p.w > 0 && p.h > 0 && _on_screen(Rect{x: p.x, y: p.y, w: p.w, h: p.h}) { r = Rect{x: p.x, y: p.y, w: p.w, h: p.h} }
+	w.max = p.max
+	_move(w.handle, r)
+}
+
+fn _show(w Window) {
+	_timer(w.handle, _T_SHOW, 0)
+	if w.shown { return }
+	w.shown = true
+	how := 1
+	if w.max { how = 3 }
+	if w.options.hidden { how = 4 }
+	ShowWindow(w.handle, how)
+	if !w.options.hidden { SetForegroundWindow(w.handle) }
+}
+
+fn _save(w Window) {
+	if !w.shown || w.options.hidden || IsIconic(w.handle) != 0 { return }
+	r := _normal_rect(w.handle)
+	// not worth an error: the window is only in the middle next time
+	replace_file(_place_file(w), json_encode(_Place{x: r.x, y: r.y, w: r.w, h: r.h, max: IsZoomed(w.handle) != 0})) or return
+}

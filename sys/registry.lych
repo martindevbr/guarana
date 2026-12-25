@@ -1,0 +1,19 @@
+// Reading the registry.
+
+extern "advapi32.dll" "RegGetValueW" fn _get(root int, key ptr, name ptr, flags int, kind int, data ptr, size ptr) i32
+
+const USER = 0xFFFFFFFF80000001
+const MACHINE = 0xFFFFFFFF80000002
+
+// A text of the registry, its %VARIABLES% replaced; "" when there is none.
+fn reg_text(root int, key str, name str) str {
+	b := make([]byte, 65536, 0)
+	size := filled(8, [0, len(b)])
+	if _get(root, wide(key), wide(name), 6, 0, b, size) != 0 { return "" }
+	return narrow(b, get32(size, 0) / 2 - 1)
+}
+
+test "registry" {
+	assert reg_text(MACHINE, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "SystemRoot") != ""
+	assert reg_text(USER, "This\\Is\\Not\\There", "x") == ""
+}

@@ -1,0 +1,10 @@
+import "../../../guarana"
+
+struct Sum { a int  b int }
+
+fn main() ! {
+	w := guarana.window(guarana.Options{title: "Hello", html: embed("hello.html"), hidden: env("GUARANA_HIDDEN") != none})?
+	guarana.on(w, "add", (s Sum) => s.a + s.b)
+	guarana.on(w, "divide", (s Sum) => s.a / s.b)
+	guarana.run(w)?
+}

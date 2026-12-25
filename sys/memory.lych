@@ -1,0 +1,118 @@
+// Memory outside of the heap of the language, UTF-16 and numbers inside blocks of bytes: what the functions of Windows
+// expect.
+
+import "std/encoding"
+
+extern "kernel32.dll" "RtlMoveMemory" fn _copy_out(dst ptr, src int, n int)
+extern "kernel32.dll" "RtlMoveMemory" fn _copy_in(dst int, src ptr, n int)
+extern "kernel32.dll" "GetProcessHeap" fn _heap() int
+extern "kernel32.dll" "HeapAlloc" fn _heap_alloc(h int, flags int, n int) int
+extern "kernel32.dll" "HeapFree" fn _heap_free(h int, flags int, p int) int
+extern "kernel32.dll" "MultiByteToWideChar" fn _to_wide(page int, flags int, src ptr, n int, dst ptr, size int) i32
+extern "kernel32.dll" "WideCharToMultiByte" fn _from_wide(page int, flags int, src ptr, n int, dst ptr, size int, other int, used int) i32
+extern "kernel32.dll" "lstrlenW" fn _wide_len(p int) i32
+extern "kernel32.dll" "GetLastError" fn _last_error() i32
+extern "kernel32.dll" "FormatMessageW" fn _format(flags int, src int, id int, lang int, buf ptr, n int, args int) i32
+
+const _UTF8 = 65001
+
+// The text in UTF-16 with a zero at its end.
+fn wide(s str) []byte {
+	b := make([]byte, 2 * len(s) + 2, 0)
+	if s == "" { return b }
+	n := _to_wide(_UTF8, 0, s, len(s), b, len(s))
+	return b[..2 * n + 2]
+}
+
+// The text of `n` letters of UTF-16.
+fn narrow(b []byte, n int) str {
+	if n <= 0 { return "" }
+	out := make([]byte, 3 * n, 0)
+	return str(out[.._from_wide(_UTF8, 0, b, n, out, len(out), 0, 0)])
+}
+
+fn put32(b []byte, at int, v int) {
+	for i in 0..4 { b[at + i] = byte((v >> (8 * i)) & 255) }
+}
+
+fn put64(b []byte, at int, v int) {
+	put32(b, at, v)
+	put32(b, at + 4, v >> 32)
+}
+
+fn get32(b []byte, at int) int { return int(b[at]) | int(b[at + 1]) << 8 | int(b[at + 2]) << 16 | int(b[at + 3]) << 24 }
+
+fn get64(b []byte, at int) int { return get32(b, at) | get32(b, at + 4) << 32 }
+
+fn signed32(v int) int { return ((v & 0xffffffff) ^ 0x80000000) - 0x80000000 }
+
+// A block of `size` bytes with numbers in it: [place, number, place, number...], in order. A number of 32 bits may stand
+// there too: what it writes beyond them is zero, or covered by the next one.
+fn filled(size int, fields []int) []byte {
+	b := make([]byte, size + 8, 0)
+	for i in 0..len(fields) / 2 { put64(b, fields[2 * i], fields[2 * i + 1]) }
+	return b[..size]
+}
+
+// Zeroed memory at an address that does not move; give it back with `release`.
+fn reserve(n int) int { return _heap_alloc(_heap(), 8, n) }
+
+fn release(p int) {
+	if p != 0 { _heap_free(_heap(), 0, p) }
+}
+
+fn peek(p int, n int) []byte {
+	b := make([]byte, n, 0)
+	if n > 0 { _copy_out(b, p, n) }
+	return b
+}
+
+fn poke(p int, b []byte) {
+	if len(b) > 0 { _copy_in(p, b, len(b)) }
+}
+
+fn poke64(p int, v int) { poke(p, filled(8, [0, v])) }
+
+fn read64(p int) int { return get64(peek(p, 8), 0) }
+
+fn held_bytes(b []byte) int {
+	p := reserve(len(b))
+	poke(p, b)
+	return p
+}
+
+// A text in UTF-16 at an address that does not move; give it back with `release`.
+fn held(s str) int { return held_bytes(wide(s)) }
+
+fn text_at(p int) str {
+	if p == 0 { return "" }
+	n := _wide_len(p)
+	return narrow(peek(p, 2 * n), n)
+}
+
+fn bit(on bool) int {
+	if on { return 1 }
+	return 0
+}
+
+// What Windows says about an error, in the language of the system, with its number.
+fn why(code int) str {
+	b := make([]byte, 2048, 0)
+	text := trim(narrow(b, _format(0x1200, 0, code & 0xffffffff, 0, b, 1000, 0)))
+	number := "0x" + hex_encode([byte(code >> 24 & 255), byte(code >> 16 & 255), byte(code >> 8 & 255), byte(code & 255)])
+	if text == "" { return "Windows error ${number}" }
+	return "${text} (${number})"
+}
+
+fn why_last() str { return why(_last_error()) }
+
+test "UTF-16 and back" {
+	for s in ["", "abc", "ação €", "日本 😀.txt"] {
+		p := held(s)
+		assert text_at(p) == s && narrow(wide(s), len(wide(s)) / 2 - 1) == s
+		release(p)
+	}
+	b := filled(16, [0, 4000000000, 8, -2])
+	assert get64(b, 8) == -2 && get32(b, 0) == 4000000000 && signed32(0xfffffffe) == -2
+	assert contains(why(5), "0x00000005")
+}
