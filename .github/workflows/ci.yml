@@ -19,7 +19,7 @@ jobs:
           mkdir -p target/lychee && cd target/lychee
           gh release download v0.40.0 --repo martindevbr/lychee --pattern lychee-windows-x86_64.zip --pattern SHA256SUMS
           grep lychee-windows-x86_64.zip SHA256SUMS | sha256sum -c -
-          unzip -q lychee-windows-x86_64.zip
+          /c/Windows/System32/tar.exe -xf lychee-windows-x86_64.zip
           exe=$(find "$PWD" -name lychee.exe | head -1)
           echo "LYCHEE=$(cygpath -m "$exe")" >> "$GITHUB_ENV"
       - name: Tests
