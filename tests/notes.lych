@@ -7,6 +7,7 @@ import "std/http"
 import "std/json"
 import "std/proc"
 import "std/ws"
+import "seen"
 
 struct _Target { webSocketDebuggerUrl str  title str  type str }
 
@@ -69,6 +70,7 @@ fn main() ! {
 	o := RunOptions{joined: true, dir: home, env: vars, timeout: 10000}
 	p := proc_start([exe, "one.txt"], RunOptions{joined: true, dir: home, env: vars})?
 	why := error_of(attempt(() => _checks(_page(p, port)?, exe, home, picture, o))) or ""
+	if why == "no page" { println(seen.why(home, port)) }
 	proc_stop(p, 0)
 	for _ in 0..20 {
 		sleep(300)

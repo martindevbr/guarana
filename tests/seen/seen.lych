@@ -1,0 +1,36 @@
+// What can be known from outside when the page of a program does not come: which WebView2 there is, which processes it
+// started and with what, and whether its debugging port answers.
+
+import "std/fs"
+import "std/http"
+
+extern "shell32.dll" fn IsUserAnAdmin() i32
+extern "user32.dll" fn FindWindowW(class ptr, title int) int
+extern "user32.dll" fn IsWindowVisible(h int) i32
+extern "user32.dll" fn GetWindowTextA(h int, b ptr, n int) i32
+
+const _KEY = "Microsoft\\EdgeUpdate\\ClientState\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+
+fn _said(cmd []str) str {
+	r := run(cmd, RunOptions{timeout: 20000}) catch e { return e }
+	return trim(r.out + r.err)
+}
+
+// `home`: the folder of the test, which every process of its WebView2 has in its command line.
+fn why(home str, port str) str {
+	out := ["administrator: ${IsUserAnAdmin() != 0}; session: ${env("SESSIONNAME") or "none"}"]
+	for k in ["HKLM\\SOFTWARE\\WOW6432Node\\" + _KEY, "HKCU\\Software\\" + _KEY] {
+		found := filter(lines(_said(["reg", "query", k])), l => contains(l, "EBWebView") || contains(l, "pv "))
+		append(out, "${k[..4]}: ${map(found, l => trim(l))}")
+	}
+	h := FindWindowW(bytes("G\x00u\x00a\x00r\x00a\x00n\x00a\x00\x00\x00"), 0)
+	b := make([]byte, 100, 0)
+	append(out, "window: ${h != 0}, visible ${IsWindowVisible(h) != 0}, title \"${str(b[..GetWindowTextA(h, b, 100)])}\"")
+	mark := path_name(replace(home, "\\", "/"))
+	list := _said(["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | Where-Object { \$_.CommandLine -like '*${mark}*' } | ForEach-Object { \"\$(\$_.ProcessId) of \$(\$_.ParentProcessId): \$(\$_.CommandLine)\" }"])
+	// the first part of a command line says which process it is and what the program asked for
+	append(out, "processes of its WebView2:\n${join(map(lines(list), l => l[..min(700, len(l))]), "\n")}")
+	answer := attempt(() => http_get("http://127.0.0.1:${port}/json")?.body) catch e { e }
+	append(out, "port ${port}: ${answer}")
+	return join(out, "\n")
+}

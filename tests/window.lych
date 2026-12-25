@@ -6,6 +6,7 @@ import "std/http"
 import "std/json"
 import "std/proc"
 import "std/ws"
+import "seen"
 
 extern "user32.dll" fn FindWindowW(class ptr, title int) int
 extern "user32.dll" fn PostMessageW(h int, m int, a int, b int) i32
@@ -92,8 +93,9 @@ fn main() ! {
 	p := proc_start([args()[0]], RunOptions{output: out, joined: true, env: {"GUARANA_LOADER": env("GUARANA_LOADER") or "", "LOCALAPPDATA": home, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=${port}"}})?
 	bad := make([]str, 0)
 	ws := _page(p, port) catch e {
+		println(seen.why(home, port))
 		proc_stop(p, 0)
-		println(read_file(out) or "")
+		println("the program: ${read_file(out) or ""}")
 		fail e
 	}
 	_checks(ws, bad)

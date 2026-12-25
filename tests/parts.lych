@@ -11,6 +11,7 @@ import "../tray"
 
 extern "user32.dll" fn FindWindowW(class ptr, title int) int
 extern "user32.dll" fn FindWindowExW(parent int, after int, class ptr, title int) int
+extern "kernel32.dll" fn GetLongPathNameW(path ptr, out ptr, n int) i32
 extern "user32.dll" fn GetDlgItem(h int, id int) int
 
 const _NAME = "guarana test ção"
@@ -92,15 +93,18 @@ fn main() ! {
 	tray.close(t)
 	tray.close(t)
 	_check(bad, "a window that is gone", !frame.tell(t.handle, "x"))
-	dir := replace(make_temp_dir()?, "/", "\\")
+	// the folder for temporary files may have a short name (RUNNER~1); the dialogs give the long one
+	long := make([]byte, 2048, 0)
+	n := GetLongPathNameW(sys.wide(replace(make_temp_dir()?, "/", "\\")), long, 1024)
+	dir := sys.narrow(long, n)
 	spawn(_press, 1)
 	saved := dialogs.save_file(dialogs.Ask{title: "Save", folder: dir, name: "nota ção", extension: "txt", kinds: ["Text", "*.txt"]})? or ""
-	_check(bad, "save a file", saved == dir + "\\nota ção.txt")
+	_check(bad, "save a file: ${saved}", saved == dir + "\\nota ção.txt")
 	spawn(_press, 2)
 	_check(bad, "give up", dialogs.open_file(dialogs.Ask{folder: dir})? == none)
 	spawn(_press, 1)
 	folder := dialogs.open_folder(dialogs.Ask{folder: dir})? or ""
-	_check(bad, "open a folder", folder == dir)
+	_check(bad, "open a folder: ${folder}", folder == dir)
 	spawn(_press, 6)
 	_check(bad, "yes", dialogs.ask(0, "Title", "Really?", false))
 	spawn(_press, 7)

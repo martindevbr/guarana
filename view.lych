@@ -37,7 +37,8 @@ const _MEMORY = 120
 
 // Of the page, in the queue of the window: it is ready; it could not be opened (a = code); a message (text = who, line break,
 // message); files were dropped on it (who, then a path on each line); its title; an address for the browser; it crashed
-// (a = kind); it asks for a file (a = the request, b = its deferral, text = address).
+// (a = kind); it asks for a file (a = the request, b = its deferral, text = address);
+// the browser is there, its page not yet.
 const _EV_READY = 0x10001
 const _EV_FAILED = 0x10002
 const _EV_MESSAGE = 0x10003
@@ -46,6 +47,7 @@ const _EV_OUTSIDE = 0x10005
 const _EV_CRASHED = 0x10006
 const _EV_ASKED = 0x10007
 const _EV_DROPPED = 0x10008
+const _EV_BROWSER = 0x10009
 
 // Places in the block of the window, from frame.AT_OWN on.
 const _CONTROLLER = 64
@@ -145,6 +147,7 @@ fn _on_event(this int, a int, b int) int {
 			sys.com_call(b, 1, [])
 			if what == _CONTROL { _view_ready(s, b) } else {
 				frame.set_cell(s, _ENVIRONMENT, b)
+				frame.push_event(s, _EV_BROWSER, 0, 0, "")
 				code = sys.com_call(b, _NEW_CONTROLLER, [frame.cell(s, frame.AT_WINDOW), _handler(s, _CONTROL)])
 			}
 		}

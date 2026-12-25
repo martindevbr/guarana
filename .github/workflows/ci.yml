@@ -25,3 +25,10 @@ jobs:
       - name: Tests
         shell: bash
         run: '"$LYCHEE" run tests/all.lych'
+      - name: The window with Microsoft's loader, when the first way failed
+        if: failure()
+        shell: bash
+        run: |
+          dll=$(find "/c/Program Files" "/c/Program Files (x86)" /c/ProgramData "$USERPROFILE/.nuget" -iname WebView2Loader.dll 2>/dev/null | while read -r f; do file "$f" | grep -q x86-64 && echo "$f" && break; done || true)
+          echo "loader: $dll"
+          [ -n "$dll" ] && GUARANA_LOADER=$(cygpath -w "$dll") target/test/window.exe target/test/window-program.exe

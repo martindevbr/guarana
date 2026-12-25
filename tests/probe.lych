@@ -42,7 +42,11 @@ fn main() ! {
 	})
 	guarana.on(w, "place", (_n Json) => frame.window_rect(w.handle))
 	w.on_drop = paths => guarana.emit(w, "dropped", paths)
-	w.on_note = text => println("note: ${text}")
+	w.on_note = text => {
+		println("note: ${text}")
+		// the test may have to end this program
+		flush()
+	}
 	asked := [0]
 	w.on_close = () => {
 		asked[0] += 1

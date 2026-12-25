@@ -69,7 +69,7 @@ struct Window {
 	on_post ?fn(int, int)
 	// the window is on the screen
 	on_show ?fn()
-	// what is worth a line in a log
+	// what is worth a line in a log: the steps until the page is there, a crash, an address that was not opened
 	on_note ?fn(str)
 	// the site of the page whose call is being answered: the program's, or the one that `trust` names
 	from str
@@ -88,6 +88,7 @@ struct Window {
 	crashes int
 	crashed_at int
 	why str
+	born int
 }
 
 struct _Call { id int  name str  arg Json }
@@ -106,7 +107,7 @@ fn window(o Options) !Window {
 	home := o.home
 	if home == "" { home = replace(path_name(exe_path()), ".exe", "") }
 	if !_whole_path(home) { home = path_join(env("LOCALAPPDATA") or fail "no LOCALAPPDATA", home) }
-	w := Window{options: o, at: frame.block_new(), home: home, origin: "https://app.localhost", last_timer: _T_FIRST, loop: frame.Loop{}}
+	w := Window{options: o, at: frame.block_new(), home: home, origin: "https://app.localhost", last_timer: _T_FIRST, loop: frame.Loop{}, born: time_ms()}
 	if o.url != "" { w.origin = origin_of(o.url) }
 	if w.origin == "" { fail "not an http address: ${o.url}" }
 	make_dir(home)?
@@ -158,6 +159,7 @@ fn cancel(w Window, timer int) {
 // Shows the window and answers its page until it is closed. The error of a page that cannot be shown is said in a box,
 // except for `silent`, and given back.
 fn run(w Window) ! {
+	_step(w, "opening WebView2 ${engine()} ${w.options.loader}")
 	_view_open(w.at, path_join(w.home, "WebView2"), w.options.loader) catch e {
 		w.why = e
 		quit(w)
@@ -185,6 +187,9 @@ fn _note(w Window, text str) {
 	if f := w.on_note { f(text) }
 }
 
+// The steps of the beginning, with their time: a page that does not come has stopped after the last one.
+fn _step(w Window, what str) { _note(w, "${what}, ${time_ms() - w.born} ms") }
+
 fn _work(w Window) {
 	while !w.loop.over {
 		e := frame.take_event(w.at) or return
@@ -194,7 +199,11 @@ fn _work(w Window) {
 
 fn _handle(w Window, e frame.Event) {
 	k := e.kind
-	if k == _EV_READY { _begin(w) } else if k == _EV_FAILED {
+	if k == _EV_READY {
+		_step(w, "the page can be loaded")
+		_begin(w)
+	} else if k == _EV_BROWSER { _step(w, "the browser answered") } else if k == _EV_FAILED {
+		_step(w, "WebView2 failed: ${sys.why(e.a)}")
 		// the browser of a window that was closed just now is still leaving and holds the folder of the data
 		if (e.a == 0x8007139f || e.a == 0x800700aa) && w.waits < 20 {
 			w.waits += 1
@@ -294,7 +303,10 @@ fn _reply(w Window, id int, key str, value str) { _view_text(w.at, _POST, "{\"id
 
 fn _serve(w Window, e frame.Event) {
 	path := url_decode(replace(split(split(e.text[min(len(e.text), len(w.origin))..], "?")[0], "#")[0], "+", "%2B"))
-	if path == "/" || path == "" { _view_answer(w.at, e, 200, "text/html; charset=utf-8", w.options.html) } else if body := w.options.files[path] {
+	if path == "/" || path == "" {
+		_step(w, "the page was asked for")
+		_view_answer(w.at, e, 200, "text/html; charset=utf-8", w.options.html)
+	} else if body := w.options.files[path] {
 		_view_answer(w.at, e, 200, content_type(path), body)
 	} else { _view_answer(w.at, e, 404, "text/plain", "") }
 }
