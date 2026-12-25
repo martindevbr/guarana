@@ -59,5 +59,6 @@ The page runs in Microsoft Edge WebView2, which Windows 11 has and most of Windo
 - Handlers run on the thread of the window: long work belongs into `spawn`, which answers with `say`.
 - `lychee build` writes a program with a console window and without an icon. `guarana/stamp` changes both in the finished exe: see [examples/notes/pack.lych](examples/notes/pack.lych).
 - Not tried: screens of different scale side by side.
+- Unexplained: with a debugger attached, 2 of 25 starts had no page after 9 seconds. In 180 later starts it did not happen again (the slowest took 5.8 s).
 
 `lychee run tests/all.lych` runs the tests; they open windows for some seconds. MIT licence.
