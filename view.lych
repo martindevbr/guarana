@@ -1,6 +1,7 @@
 // The page inside of the window: WebView2, the engine of Edge that comes with Windows 11. What a page wants from outside
 // (an address, a permission, a new window) is decided here by the origin of who asks.
 
+import "std/fs"
 import "frame"
 import "sys"
 
@@ -251,7 +252,7 @@ const WEBVIEW2 = "https://developer.microsoft.com/microsoft-edge/webview2/"
 fn engine() str {
 	other := env("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER") or ""
 	if other != "" {
-		if _whole_path(other) && exists(other + _ENGINE) { return other }
+		if _whole_path(other) && file_exists(other + _ENGINE) { return other }
 		return ""
 	}
 	key := "Microsoft\\EdgeUpdate\\ClientState\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
