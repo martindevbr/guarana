@@ -14,7 +14,9 @@ const KINDS = ["Text", "*.txt;*.md", "All files", "*.*"]
 fn load(path str) !Note { return Note{path: path, text: read_file(path)?} }
 
 fn main() ! {
-	w := guarana.window(guarana.Options{title: "Notes", home: "guarana-notes", width: 720, height: 520, frameless: true, wait: true, html: embed("notes.html"), hidden: env("GUARANA_HIDDEN") != none})?
+	// its test drives it without showing it: leave this line, `hidden` and `debug_port` out of a real program
+	test_port := parse_int(env("GUARANA_TEST") or "0")?
+	w := guarana.window(guarana.Options{title: "Notes", home: "guarana-notes", width: 720, height: 520, frameless: true, wait: true, html: embed("notes.html"), hidden: test_port > 0, debug_port: test_port})?
 	if !single.first(w.loop, "guarana-notes", s => {
 		guarana.show(w)
 		if len(s.args) > 0 { guarana.emit(w, "open", path_join(s.dir, s.args[0])) }

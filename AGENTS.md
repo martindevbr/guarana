@@ -8,7 +8,7 @@ guarana.on(w, "save", (n Note) => { write_file(n.path, n.text)?  return true })
 guarana.run(w)?                            shows it, until it is closed
 ```
 
-Options, all may be left out: title; html, or url (a server of the program); files by address; home (folder below %LOCALAPPDATA% or whole path; default the name of the exe); width, height, least_width, least_height (points); frameless; dark; back "#RRGGBB"; wait (shown when the page calls guarana.window.show()); popups; devtools; place, script, loader (whole path of WebView2Loader.dll), silent (no error box), hidden (for tests).
+Options, all may be left out: title; html, or url (a server of the program); files by address; home (folder below %LOCALAPPDATA% or whole path; default the name of the exe); width, height, least_width, least_height (points); frameless; dark; back "#RRGGBB"; wait (shown when the page calls guarana.window.show()); popups; devtools; place, script, loader (whole path of WebView2Loader.dll), silent (no error box), hidden and debug_port (for tests).
 
 ```
 on(w, name, f)              f takes one value (struct, str, int, Json...) and gives one; `?` and `fail` reach the page

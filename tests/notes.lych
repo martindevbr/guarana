@@ -66,7 +66,7 @@ fn main() ! {
 	home := make_temp_dir()?
 	write_file(path_join(home, "one.txt"), "first ção")?
 	write_file(path_join(home, "two.txt"), "second")?
-	vars := {"LOCALAPPDATA": home, "GUARANA_HIDDEN": "1", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=${port}"}
+	vars := {"LOCALAPPDATA": home, "GUARANA_TEST": port}
 	o := RunOptions{joined: true, dir: home, env: vars, timeout: 10000}
 	p := proc_start([exe, "one.txt"], RunOptions{joined: true, dir: home, env: vars})?
 	why := error_of(attempt(() => _checks(_page(p, port)?, exe, home, picture, o))) or ""

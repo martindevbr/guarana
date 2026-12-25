@@ -50,6 +50,9 @@ struct Options {
 	silent bool
 	// for tests: outside of the screen, without the focus
 	hidden bool
+	// for tests: a port of 127.0.0.1 where a debugger can drive the page, and so can every program of this computer.
+	// WebView2 does not heed WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS in a program that runs as administrator; this it does
+	debug_port int
 }
 
 struct Window {
@@ -160,7 +163,7 @@ fn cancel(w Window, timer int) {
 // except for `silent`, and given back.
 fn run(w Window) ! {
 	_step(w, "opening WebView2 ${engine()} ${w.options.loader}")
-	_view_open(w.at, path_join(w.home, "WebView2"), w.options.loader) catch e {
+	_view_open(w.at, path_join(w.home, "WebView2"), w.options.loader, w.options.debug_port) catch e {
 		w.why = e
 		quit(w)
 	}
@@ -245,7 +248,7 @@ fn _native(w Window, e frame.Event) {
 	}
 }
 
-fn _open_again(w Window) { _view_open(w.at, path_join(w.home, "WebView2"), w.options.loader) catch e { _stop(w, e) } }
+fn _open_again(w Window) { _view_open(w.at, path_join(w.home, "WebView2"), w.options.loader, w.options.debug_port) catch e { _stop(w, e) } }
 
 fn _begin(w Window) {
 	o := w.options

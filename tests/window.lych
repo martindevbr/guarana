@@ -90,7 +90,7 @@ fn main() ! {
 	if len(args()) > 1 { port = args()[1] }
 	home := make_temp_dir()?
 	out := path_join(home, "out.txt")
-	p := proc_start([args()[0]], RunOptions{output: out, joined: true, env: {"GUARANA_LOADER": env("GUARANA_LOADER") or "", "LOCALAPPDATA": home, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=${port}"}})?
+	p := proc_start([args()[0]], RunOptions{output: out, joined: true, env: {"GUARANA_LOADER": env("GUARANA_LOADER") or "", "LOCALAPPDATA": home, "GUARANA_PORT": port}})?
 	bad := make([]str, 0)
 	ws := _page(p, port) catch e {
 		println(seen.why(home, port))
