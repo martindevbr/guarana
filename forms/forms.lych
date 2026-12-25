@@ -283,11 +283,11 @@ fn ask(f Form) bool {
 			break
 		}
 	}
-	close(d)
+	dismiss(d)
 	return said
 }
 
-fn close(d Dialog) {
+fn dismiss(d Dialog) {
 	frame.DeleteObject(frame.cell(d.s, _FIELD_BRUSH))
 	for o in [d.font, d.bold, d.small] { frame.DeleteObject(o) }
 	frame.window_free(d.s)

@@ -101,7 +101,7 @@ fn hide(w Window) {
 }
 
 // As with its button: asks `on_close`.
-fn close(w Window) {
+fn ask_close(w Window) {
 	if f := w.on_close {
 		if !f() { return }
 	}
@@ -157,7 +157,7 @@ fn _window_call(w Window, name str, arg Json) bool {
 		if edge != "" && !frame.is_max(w.handle) { drag(w, edge) }
 	} else if what == "minimize" { minimize(w) } else if what == "maximize" { maximize(w, !frame.is_max(w.handle)) } else if what == "full" {
 		full_screen(w, on)
-	} else if what == "close" { close(w) } else if what == "show" { show(w) } else { return false }
+	} else if what == "close" { ask_close(w) } else if what == "show" { show(w) } else { return false }
 	return true
 }
 

@@ -15,7 +15,7 @@ on(w, name, f)              f takes one value (struct, str, int, Json...) and gi
 emit(w, event, value)       to the page, on the thread of the window
 say(handle, event, value)   the same from any thread; pass w.handle to spawn, not w
 after(w, ms, f) int         once, later;  cancel(w, number)
-show(w)  hide(w)  close(w)  quit(w)        close asks on_close, quit does not
+show(w)  hide(w)  ask_close(w)  quit(w)    ask_close asks on_close, quit does not
 maximize(w, true)  minimize(w)  full_screen(w, true)  drag(w, "")  put(w, Place)  place_of(w) Place
 paint(w, dark, "#RRGGBB")  zoom(w, 1.2)  devtools(w)
 go(w, "/other")  run_js(w, code)  trust(w, "https://site")          a second site that may be shown and call; w.from says who calls
@@ -42,7 +42,7 @@ dialogs.message(w.handle, "Title", "Text")   dialogs.ask(w.handle, "Title", "Del
 
 import "github.com/martindevbr/guarana/tray"
 t := tray.add(w.loop, tray.Icon{tip: "Notes", menu: ["Show", "-", "Quit"]}, n => ...)?        n from 1; a click is 1
-tray.notify(t, "Title", "Text")   tray.retip(t)   tray.close(t)   t.shown false: no taskbar took it
+tray.notify(t, "Title", "Text")   tray.retip(t)   tray.dismiss(t)   t.shown false: no taskbar took it
 
 import "github.com/martindevbr/guarana/single"
 if !single.first(w.loop, "my-program", s => guarana.show(w))? { return }     s.args and s.dir of the later start: check them

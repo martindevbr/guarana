@@ -233,7 +233,7 @@ fn _native(w Window, e frame.Event) {
 	if k == frame.EV_MOVED || k == frame.EV_SIZED {
 		if k == frame.EV_SIZED && w.shown && frame.is_max(w.handle) != w.max { _maxed(w) }
 		if w.shown { frame.timer(w.handle, _T_SAVE, 800) }
-	} else if k == frame.EV_CLOSE { close(w) } else if k == frame.EV_LEAVING { _save(w) } else if k == frame.EV_TOLD {
+	} else if k == frame.EV_CLOSE { ask_close(w) } else if k == frame.EV_LEAVING { _save(w) } else if k == frame.EV_TOLD {
 		while text := frame.take_told(w.at) { _view_text(w.at, _POST, text) }
 	} else if k == frame.EV_POSTED {
 		if f := w.on_post { f(e.a, e.b) }

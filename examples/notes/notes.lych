@@ -48,5 +48,5 @@ fn main() ! {
 		return !t.shown
 	}
 	guarana.run(w)?
-	tray.close(t)
+	tray.dismiss(t)
 }
