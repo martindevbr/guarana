@@ -1,0 +1,111 @@
+// Tray, one instance, dialogs and texts from other threads, without a page. It opens boxes: run it on a desktop of its own.
+//   lychee run tests/parts.lych
+
+import "std/fs"
+import "std/proc"
+import "../dialogs"
+import "../frame"
+import "../single"
+import "../sys"
+import "../tray"
+
+extern "user32.dll" fn FindWindowW(class ptr, title int) int
+extern "user32.dll" fn FindWindowExW(parent int, after int, class ptr, title int) int
+extern "user32.dll" fn GetDlgItem(h int, id int) int
+
+const _NAME = "guarana test ção"
+
+fn _check(bad []str, what str, ok bool) {
+	if ok { println("ok      ${what}") } else {
+		println("FAILED  ${what}")
+		append(bad, what)
+	}
+}
+
+fn _window_of(class str) int {
+	for _ in 0..100 {
+		h := FindWindowW(sys.wide(class), 0)
+		if h != 0 && frame.IsWindowVisible(h) != 0 && frame.owner_of(h) == proc_id() { return h }
+		sleep(50)
+	}
+	return 0
+}
+
+// What a person would do with the icon.
+fn _clicks(h int, quit int) {
+	frame.PostMessageW(h, 0x8029, 1, 0x202)
+	sleep(200)
+	frame.PostMessageW(h, 0x8029, 1, 0x205)
+	// the menu is open: down, down, down (over the line), Enter
+	_window_of("#32768")
+	for k in [40, 40, 40, 13] {
+		frame.PostMessageW(h, 0x100, k, 0)
+		sleep(60)
+	}
+	sleep(200)
+	frame.PostMessageW(h, 0x8029, 1, 0x200)
+	// a text that nobody sent
+	frame.PostMessageW(quit, frame.EV_TOLD, 123, 456)
+	for i in 0..100 { frame.tell(quit, "text ${i}") }
+	frame.post(quit, 7, 0)
+}
+
+// Presses a button of the box that opens next.
+fn _press(id int) {
+	h := _window_of("#32770")
+	sleep(600)
+	frame.PostMessageW(h, 0x111, id, GetDlgItem(h, id))
+}
+
+fn _nothing(h int, what int, a int, b int) int { return frame.on_basic(frame.GetWindowLongPtrW(h, frame.OURS), h, what, a, b) }
+
+fn main() ! {
+	l := frame.Loop{}
+	if len(args()) > 0 {
+		if single.first(l, _NAME, s => println("no"))? { exit(3) }
+		return
+	}
+	bad := []
+	starts := make([]str, 0)
+	_check(bad, "the first is the first", single.first(l, _NAME, s => append(starts, "${s.args} ${s.dir == (full_path(".") or "")}"))?)
+	picked := make([]int, 0)
+	t := tray.add(l, tray.Icon{tip: "Test", menu: ["Open", "-", "Other", "Quit"]}, n => append(picked, n))?
+	s := frame.block_new()
+	frame.listen(s)
+	h := frame.window_new(s, frame.encoded(_nothing), "GuaranaTest", "", 0, 0x80, frame.Rect{}, 0)?
+	frame.set_cell(s, frame.AT_WINDOW, h)
+	told := make([]str, 0)
+	append(l.jobs, () => {
+		while e := frame.take_event(s) {
+			while x := frame.take_told(s) { append(told, x) }
+			if e.kind == frame.EV_POSTED && e.a == 7 { l.over = true }
+		}
+	})
+	tray.notify(t, "title", "text")
+	second := proc_start([exe_path(), "one", "two words", "ação"], RunOptions{joined: true})?
+	spawn(_clicks, t.handle, h)
+	frame.loop_run(l)
+	_check(bad, "clicks and menu ${picked}", picked == [1, 4])
+	_check(bad, "texts from a thread", len(told) == 100 && told[0] == "text 0" && told[99] == "text 99")
+	_check(bad, "the second start ends", proc_wait(second, 5000) == 0)
+	_check(bad, "and hands over ${starts}", starts == ["[\"one\", \"two words\", \"ação\"] true"])
+	tray.close(t)
+	tray.close(t)
+	_check(bad, "a window that is gone", !frame.tell(t.handle, "x"))
+	dir := replace(make_temp_dir()?, "/", "\\")
+	spawn(_press, 1)
+	saved := dialogs.save_file(dialogs.Ask{title: "Save", folder: dir, name: "nota ção", extension: "txt", kinds: ["Text", "*.txt"]})? or ""
+	_check(bad, "save a file", saved == dir + "\\nota ção.txt")
+	spawn(_press, 2)
+	_check(bad, "give up", dialogs.open_file(dialogs.Ask{folder: dir})? == none)
+	spawn(_press, 1)
+	folder := dialogs.open_folder(dialogs.Ask{folder: dir})? or ""
+	_check(bad, "open a folder", folder == dir)
+	spawn(_press, 6)
+	_check(bad, "yes", dialogs.ask(0, "Title", "Really?", false))
+	spawn(_press, 7)
+	_check(bad, "no", !dialogs.ask(0, "Title", "Really?", true))
+	delete_tree(dir)?
+	println("parts: ${len(bad)} failed ${bad}")
+	if len(bad) > 0 { exit(1) }
+}

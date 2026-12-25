@@ -1,0 +1,76 @@
+// One instance of a program: the second start hands its arguments to the first and ends.
+
+import "std/fs"
+import "std/json"
+import "std/proc"
+import "../frame"
+import "../sys"
+
+extern "kernel32.dll" fn CreateMutexW(zero int, own int, name ptr) int
+extern "kernel32.dll" fn CloseHandle(h int) i32
+extern "user32.dll" fn FindWindowW(class ptr, title ptr) int
+extern "user32.dll" fn AllowSetForegroundWindow(pid int) i32
+extern "user32.dll" fn SendMessageTimeoutW(h int, m int, a int, b ptr, flags int, ms int, out ptr) int
+
+// What the second start was asked for, and the folder it was in. Any program of the person can send one: check the paths.
+struct Start { args []str  dir str }
+
+const _EV_START = 0x1004a
+
+fn _on_message(h int, what int, a int, b int) int {
+	s := frame.GetWindowLongPtrW(h, frame.OURS)
+	if s != 0 && what & 0xffffffff == 0x4a {
+		n := sys.read64(b + 8) & 0xffffffff
+		if n > 1000000 { return 0 }
+		frame.push_event(s, _EV_START, 0, 0, str(sys.peek(sys.read64(b + 16), n)))
+		return 1
+	}
+	return frame.on_basic(s, h, what, a, b)
+}
+
+// true: this is the first, and `f` hears of each later start. false: the first has been told, and this one can end.
+// `name` is for this person's session of Windows; two programs with the same name are one.
+fn first(l frame.Loop, name str, f fn(Start)) !bool {
+	for _ in 0..50 {
+		// kept until the program ends
+		m := CreateMutexW(0, 0, sys.wide("Local\\guarana-" + replace(name, "\\", "/")))
+		again := sys.last_error() == 183
+		if m == 0 { fail sys.why_last() }
+		if !again {
+			_hear(l, name, f)?
+			return true
+		}
+		CloseHandle(m)
+		if _hand_over(name) { return false }
+		// the first is still being born, or on its way out
+		sleep(100)
+	}
+	fail "${name} is running and does not answer"
+}
+
+fn _hear(l frame.Loop, name str, f fn(Start)) ! {
+	s := frame.block_new()
+	frame.set_cell(s, frame.AT_WINDOW, frame.window_new(s, frame.encoded(_on_message), "GuaranaSingle", name, 0, 0x80, frame.Rect{}, 0)?)
+	append(l.jobs, () => {
+		while e := frame.take_event(s) {
+			if e.kind == _EV_START {
+				if x := _start_of(e.text) { f(x) }
+			}
+		}
+	})
+}
+
+fn _start_of(text str) ?Start { return json_decode[Start](text) or return none }
+
+fn _hand_over(name str) bool {
+	h := FindWindowW(sys.wide("GuaranaSingle"), sys.wide(name))
+	if h == 0 { return false }
+	// the first may come to the front only if this one, which the person has just started, allows it
+	AllowSetForegroundWindow(frame.owner_of(h))
+	text := json_encode(Start{args: args(), dir: full_path(".") or ""})
+	p := sys.held_bytes(bytes(text))
+	out := sys.filled(8, [])
+	ok := SendMessageTimeoutW(h, 0x4a, 0, sys.filled(24, [0, 0, 8, len(text), 16, p]), 2, 3000, out) != 0
+	sys.release(p)
+	return ok && sys.get64(out, 0) == 1
+}

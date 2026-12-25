@@ -1,0 +1,8 @@
+// Makes the program that people get: its icon, its version, and no console window.
+//   lychee build notes.lych && lychee run pack.lych notes.exe
+
+import "../../stamp"
+
+fn main() ! {
+	stamp.program(args()[0], stamp.About{name: "Notes", description: "A small editor", company: "Example", version: "0.1.0", icon: "../../assets/icon.ico"})?
+}

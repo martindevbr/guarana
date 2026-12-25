@@ -1,0 +1,112 @@
+// What Windows tells a window becomes an event in a queue, and the loop of the window decides, in ordinary Lychee. So
+// the functions that Windows calls stay tiny: an error inside of them would end the program. The queue, and the little
+// they must answer at once, live outside of the heap in a block whose address the window keeps. It is all one thread.
+
+import "../sys"
+
+// `a` and `b` are the numbers of the message, or as said below.
+extern "kernel32.dll" fn InitializeCriticalSection(p int)
+extern "kernel32.dll" fn EnterCriticalSection(p int)
+extern "kernel32.dll" fn LeaveCriticalSection(p int)
+extern "kernel32.dll" fn GetCurrentProcessId() i32
+
+struct Event { kind int  a int  b int  text str }
+
+// Messages of Windows, as they came.
+const EV_MOVED = 3
+const EV_SIZED = 5
+const EV_CLOSE = 0x10
+const EV_LEAVING = 0x16
+const EV_COMMAND = 0x111
+const EV_TIMER = 0x113
+const EV_SCROLL = 0x115
+const EV_WHEEL = 0x20a
+
+// From another thread or program, by `post`: two numbers. From another thread of this program, by `tell`: a text.
+const EV_POSTED = 0x804d
+const EV_TOLD = 0x804e
+
+// Other packages number their events from here on.
+const EV_OWN = 0x10000
+const _PASSED = [EV_MOVED, EV_SIZED, EV_CLOSE, EV_LEAVING, EV_COMMAND, EV_TIMER, EV_SCROLL, EV_WHEEL, EV_POSTED, EV_TOLD]
+
+// Places in the block. From AT_OWN on they belong to who made the window.
+const _FIRST = 0
+const _LAST = 8
+const AT_WINDOW = 16
+const AT_LEAST_W = 24
+const AT_LEAST_H = 32
+const AT_BRUSH = 40
+const AT_TOLD = 48
+const AT_OWN = 64
+
+fn block_new() int { return sys.reserve(320) }
+
+fn cell(s int, at int) int { return sys.read64(s + at) }
+
+fn set_cell(s int, at int, v int) { sys.poke64(s + at, v) }
+
+fn push_event(s int, kind int, a int, b int, text str) {
+	n := sys.reserve(40 + len(text))
+	sys.poke(n, sys.filled(40, [8, kind, 16, a, 24, b, 32, len(text)]))
+	sys.poke(n + 40, bytes(text))
+	last := cell(s, _LAST)
+	if last == 0 { last = s + _FIRST }
+	sys.poke64(last, n)
+	set_cell(s, _LAST, n)
+	// Windows also calls us from inside of GetMessage, which goes on waiting then: this makes it come back
+	if cell(s, AT_WINDOW) != 0 { PostMessageW(cell(s, AT_WINDOW), 0, 0, 0) }
+}
+
+fn take_event(s int) ?Event {
+	n := cell(s, _FIRST)
+	if n == 0 { return none }
+	h := sys.peek(n, 40)
+	e := Event{kind: sys.get64(h, 8), a: sys.get64(h, 16), b: sys.get64(h, 24), text: str(sys.peek(n + 40, sys.get64(h, 32)))}
+	next := sys.get64(h, 0)
+	set_cell(s, _FIRST, next)
+	if next == 0 { set_cell(s, _LAST, 0) }
+	sys.release(n)
+	return e
+}
+
+// Texts from other threads. They wait in a queue with a lock; the message only wakes the window and carries nothing, since
+// any program of the person can send one. The memory of this queue stays until the program ends.
+fn listen(s int) {
+	q := block_new()
+	InitializeCriticalSection(q + AT_OWN)
+	set_cell(s, AT_TOLD, q)
+}
+
+// `h`: a window of this program that listens. false: it is gone.
+fn tell(h int, text str) bool {
+	if owner_of(h) != GetCurrentProcessId() { return false }
+	s := GetWindowLongPtrW(h, OURS)
+	if s == 0 || cell(s, AT_TOLD) == 0 { return false }
+	q := cell(s, AT_TOLD)
+	EnterCriticalSection(q + AT_OWN)
+	push_event(q, EV_TOLD, 0, 0, text)
+	LeaveCriticalSection(q + AT_OWN)
+	return PostMessageW(h, EV_TOLD, 0, 0) != 0
+}
+
+// The next text, after an EV_TOLD: there may be none, or several.
+fn take_told(s int) ?str {
+	q := cell(s, AT_TOLD)
+	if q == 0 { return none }
+	EnterCriticalSection(q + AT_OWN)
+	e := take_event(q)
+	LeaveCriticalSection(q + AT_OWN)
+	if x := e { return x.text }
+	return none
+}
+
+test "queue of events" {
+	s := block_new()
+	assert take_event(s) == none
+	push_event(s, 1, 2, -3, "ação")
+	push_event(s, 4, 0, 0, "")
+	assert take_event(s) == Event{kind: 1, a: 2, b: -3, text: "ação"}
+	push_event(s, 5, 0, 0, "x")
+	assert (take_event(s) or Event{}).kind == 4 && (take_event(s) or Event{}).text == "x" && take_event(s) == none
+}

@@ -1,0 +1,273 @@
+// Native windows: make them, measure them, move them, and the loop that serves all windows of a thread. The functions of
+// Windows have its names.
+
+import "std/encoding"
+import "../sys"
+
+extern "user32.dll" fn RegisterClassExW(c ptr) i32
+extern "user32.dll" fn CreateWindowExW(ex int, class ptr, title ptr, style int, x int, y int, w int, h int, parent int, menu int, inst int, p int) int
+extern "user32.dll" fn DefWindowProcW(h int, m int, a int, b int) int
+extern "user32.dll" fn DestroyWindow(h int) i32
+extern "user32.dll" fn GetMessageW(m ptr, h int, a int, b int) i32
+extern "user32.dll" fn TranslateMessage(m ptr) i32
+extern "user32.dll" fn DispatchMessageW(m ptr) int
+extern "user32.dll" fn PostMessageW(h int, m int, a int, b int) i32
+extern "user32.dll" fn SendMessageW(h int, m int, a int, b int) int
+extern "user32.dll" fn SetWindowPlacement(h int, p ptr) i32
+extern "user32.dll" fn GetWindowRect(h int, r ptr) i32
+extern "user32.dll" fn IsWindow(h int) i32
+extern "user32.dll" fn IsWindowVisible(h int) i32
+extern "user32.dll" fn ReleaseCapture() i32
+extern "user32.dll" fn GetSystemMetricsForDpi(i int, dpi int) i32
+extern "user32.dll" fn RegisterWindowMessageW(name ptr) i32
+extern "user32.dll" fn FindWindowExW(parent int, after int, class int, title int) int
+extern "user32.dll" fn GetWindowThreadProcessId(h int, pid ptr) i32
+extern "user32.dll" fn SetTimer(h int, id int, ms int, f int) int
+extern "user32.dll" fn KillTimer(h int, id int) i32
+extern "user32.dll" fn SetWindowLongPtrW(h int, i int, v int) int
+extern "user32.dll" fn GetWindowLongPtrW(h int, i int) int
+extern "user32.dll" fn SetWindowPos(h int, after int, x int, y int, w int, hh int, flags int) i32
+extern "user32.dll" fn ShowWindow(h int, how int) i32
+extern "user32.dll" fn SetForegroundWindow(h int) i32
+extern "user32.dll" fn SetWindowTextW(h int, t ptr) i32
+extern "user32.dll" fn IsZoomed(h int) i32
+extern "user32.dll" fn IsIconic(h int) i32
+extern "user32.dll" fn GetClientRect(h int, r ptr) i32
+extern "user32.dll" fn GetWindowPlacement(h int, p ptr) i32
+extern "user32.dll" fn GetDpiForWindow(h int) i32
+extern "user32.dll" fn SetProcessDpiAwarenessContext(c int) i32
+extern "user32.dll" fn MonitorFromWindow(h int, how int) int
+extern "user32.dll" fn MonitorFromRect(r ptr, how int) int
+extern "user32.dll" fn GetMonitorInfoW(m int, i ptr) i32
+extern "user32.dll" fn LoadIconW(inst int, id int) int
+extern "user32.dll" fn LoadCursorW(inst int, id int) int
+extern "user32.dll" fn FillRect(dc int, r ptr, brush int) i32
+extern "gdi32.dll" fn CreateSolidBrush(color int) int
+extern "gdi32.dll" fn DeleteObject(o int) i32
+extern "dwmapi.dll" fn DwmSetWindowAttribute(h int, what int, v ptr, n int) i32
+extern "kernel32.dll" fn GetModuleHandleW(zero int) int
+extern "kernel32.dll" fn DecodePointer(p int) int
+
+struct Rect { x int  y int  w int  h int }
+
+// Where a window keeps the address of our block.
+const OURS = -21
+
+fn rect_of(b []byte, at int) Rect {
+	n := map([0, 4, 8, 12], i => sys.signed32(sys.get32(b, at + i)))
+	return Rect{x: n[0], y: n[1], w: n[2] - n[0], h: n[3] - n[1]}
+}
+
+fn rect_bytes(r Rect) []byte { return sys.filled(16, [0, r.x, 4, r.y, 8, r.x + r.w, 12, r.y + r.h]) }
+
+fn inside(h int) Rect {
+	r := make([]byte, 16, 0)
+	GetClientRect(h, r)
+	return rect_of(r, 0)
+}
+
+// What a window procedure does with a message that it does not know better: pass it to the queue, or let Windows decide.
+// It runs inside a call of Windows, where an error would end the program: so only what needs an answer at once is here.
+fn on_basic(s int, h int, what int, a int, b int) int {
+	// of a number of 32 bits, Windows promises only those
+	m := what & 0xffffffff
+	if s == 0 { return DefWindowProcW(h, m, a, b) }
+	if contains(_PASSED, m) {
+		push_event(s, m, a, b, "")
+		return 0
+	}
+	// the smallest size
+	if m == 0x24 && cell(s, AT_LEAST_W) != 0 {
+		k := dpi_of(h)
+		sys.poke(b + 24, sys.filled(8, [0, cell(s, AT_LEAST_W) * k / 96, 4, cell(s, AT_LEAST_H) * k / 96]))
+		return 0
+	}
+	// the background
+	if m == 0x14 && cell(s, AT_BRUSH) != 0 {
+		FillRect(a, rect_bytes(inside(h)), cell(s, AT_BRUSH))
+		return 1
+	}
+	// a screen with another scale
+	if m == 0x2e0 {
+		move_to(h, rect_of(sys.peek(b, 16), 0))
+		return 0
+	}
+	return DefWindowProcW(h, m, a, b)
+}
+
+fn colorref(rgb int) int { return (rgb & 255) << 16 | rgb & 0xff00 | rgb >> 16 & 255 }
+
+const STYLE = -16
+const EX_STYLE = -20
+
+// Real pixels on every screen, instead of a stretched picture. Before the first window.
+fn dpi_aware() { SetProcessDpiAwarenessContext(-4) }
+
+// The icon that `stamp` put into the program, or the one of Windows.
+fn app_icon() int {
+	i := LoadIconW(GetModuleHandleW(0), 1)
+	if i != 0 { return i }
+	return LoadIconW(0, 32512)
+}
+
+// A window procedure as `window_new` takes it.
+extern "kernel32.dll" "EncodePointer" fn encoded(f fn(int, int, int, int) int) int
+
+// A window that is not shown yet, with its block `s`. `on_message` is what `encoded(f)` gives. The first messages come
+// before the window has its block: `GetWindowLongPtrW(h, OURS)` is 0 then.
+fn window_new(s int, on_message int, class str, title str, style int, ex int, r Rect, parent int) !int {
+	inst := GetModuleHandleW(0)
+	name := sys.held(class)
+	// from the second time on the class is there already, which is fine
+	RegisterClassExW(sys.filled(80, [0, 80, 8, DecodePointer(on_message), 24, inst, 32, app_icon(), 40, LoadCursorW(0, 32512), 64, name, 72, app_icon()]))
+	sys.release(name)
+	h := CreateWindowExW(ex, sys.wide(class), sys.wide(title), style, r.x, r.y, r.w, r.h, parent, 0, inst, 0)
+	if h == 0 { fail "Windows did not make the window: ${sys.why_last()}" }
+	SetWindowLongPtrW(h, OURS, s)
+	return h
+}
+
+// Closes the window and gives its block back.
+fn window_free(s int) {
+	h := cell(s, AT_WINDOW)
+	if h != 0 {
+		SetWindowLongPtrW(h, OURS, 0)
+		DestroyWindow(h)
+	}
+	DeleteObject(cell(s, AT_BRUSH))
+	while _e := take_event(s) { }
+	sys.release(s)
+}
+
+// All windows of a thread share one loop. After each message of Windows every job looks at its own queue.
+struct Loop {
+	jobs []fn()
+	over bool
+}
+
+// Waits for the next message and does the jobs. false: the loop is over.
+fn turn(l Loop) bool {
+	m := make([]byte, 48, 0)
+	if l.over || GetMessageW(m, 0, 0, 0) <= 0 { return false }
+	TranslateMessage(m)
+	DispatchMessageW(m)
+	for job in l.jobs { job() }
+	return !l.over
+}
+
+fn loop_run(l Loop) {
+	while turn(l) { }
+}
+
+// Two numbers for a window, from any thread. Any program of the person may send some: they are wishes, not orders.
+fn post(h int, what int, value int) bool { return PostMessageW(h, EV_POSTED, what, value) != 0 }
+
+fn timer(h int, id int, ms int) {
+	if ms > 0 { SetTimer(h, id, ms, 0) } else { KillTimer(h, id) }
+}
+
+fn dpi_of(h int) int { return max(96, GetDpiForWindow(h)) }
+
+fn window_rect(h int) Rect {
+	b := make([]byte, 16, 0)
+	GetWindowRect(h, b)
+	return rect_of(b, 0)
+}
+
+fn is_max(h int) bool { return IsZoomed(h) != 0 }
+
+fn is_min(h int) bool { return IsIconic(h) != 0 }
+
+fn move_to(h int, r Rect) { SetWindowPos(h, 0, r.x, r.y, r.w, r.h, 0x14) }
+
+// Of the screen of a window: its whole area and the free one, without the taskbar.
+fn screen_of(h int) []Rect {
+	i := sys.filled(40, [0, 40])
+	GetMonitorInfoW(MonitorFromWindow(h, 1), i)
+	return [rect_of(i, 4), rect_of(i, 20)]
+}
+
+fn placement(h int) []byte {
+	p := sys.filled(44, [0, 44])
+	GetWindowPlacement(h, p)
+	return p
+}
+
+// Where the window is when it is neither maximized nor minimized.
+fn normal_rect(h int) Rect {
+	r := rect_of(placement(h), 28)
+	// Windows counts from the free area of the screen
+	s := screen_of(h)
+	return Rect{x: r.x + s[1].x - s[0].x, y: r.y + s[1].y - s[0].y, w: r.w, h: r.h}
+}
+
+// Is a part that a mouse can take hold of on some screen?
+fn on_screen(r Rect) bool { return MonitorFromRect(rect_bytes(Rect{x: r.x + r.w / 4, y: r.y, w: r.w / 2, h: 40}), 0) != 0 }
+
+fn centered(h int, w int, hh int) Rect {
+	a := screen_of(h)[1]
+	pw := min(a.w, w * dpi_of(h) / 96)
+	ph := min(a.h, hh * dpi_of(h) / 96)
+	return Rect{x: a.x + (a.w - pw) / 2, y: a.y + (a.h - ph) / 2, w: pw, h: ph}
+}
+
+const SHOW_NONE = 0
+const SHOW_NORMAL = 1
+const SHOW_MAX = 3
+const SHOW_QUIET = 4
+const SHOW_MIN = 6
+const SHOW_RESTORE = 9
+
+// To the front. When Windows refuses the focus, at least above the others.
+fn bring_front(h int) {
+	if is_min(h) { ShowWindow(h, SHOW_RESTORE) } else if IsWindowVisible(h) == 0 { ShowWindow(h, 5) }
+	if SetForegroundWindow(h) == 0 {
+		for over in [-1, -2] { SetWindowPos(h, over, 0, 0, 0, 0, 0x13) }
+	}
+}
+
+// The frame: dark or light, and the color of its title bar (Windows 11); below 0 that stays as it is.
+fn paint_frame(h int, dark bool, caption int) {
+	set := (what int, v int) => { DwmSetWindowAttribute(h, what, sys.filled(4, [0, v]), 4) }
+	set(20, sys.bit(dark))
+	if caption < 0 { return }
+	text := 0x1e1f22
+	if dark { text = 0xdfe1e5 }
+	for p in [[33, 2], [34, colorref(caption)], [35, colorref(caption)], [36, colorref(text)]] { set(p[0], p[1]) }
+}
+
+// "#RRGGBB" as a number; -1 when it is not a color.
+fn color_of(text str) int {
+	b := hex_decode(text[min(1, len(text))..]) or return -1
+	if len(b) != 3 || text[0] != '#' { return -1 }
+	return int(b[0]) << 16 | int(b[1]) << 8 | int(b[2])
+}
+
+// Every loose window, from the front to the back.
+fn top_windows() []int {
+	out := []
+	h := FindWindowExW(0, 0, 0, 0)
+	while h != 0 && len(out) < 20000 {
+		append(out, h)
+		h = FindWindowExW(0, h, 0, 0)
+	}
+	return out
+}
+
+// The number of the program that a window belongs to.
+fn owner_of(h int) int {
+	pid := sys.filled(8, [])
+	GetWindowThreadProcessId(h, pid)
+	return sys.get32(pid, 0)
+}
+
+test "colors" {
+	assert color_of("#0F1A2E") == 0x0f1a2e
+	for bad in ["0F1A2E", "#0F1A2G", "", "#", "#0F1A2E00"] { assert color_of(bad) == -1 }
+}
+
+test "rectangles" {
+	r := Rect{x: -8000, y: 20, w: 300, h: 200}
+	assert rect_of(rect_bytes(r), 0) == r && colorref(0x0f1a2e) == 0x2e1a0f
+	assert !on_screen(Rect{x: -30000, y: -30000, w: 800, h: 600})
+}

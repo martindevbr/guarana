@@ -1,12 +1,23 @@
-// The program that tests/window.lych drives.
+// The program that tests/window.lych drives. "broken": with a loader that is none.
 
 import "std/json"
 import "../../guarana"
+import "../../guarana/frame"
 
 struct Pair { a int  b int }
 
+fn _slowly(h int) {
+	for i in 0..3 {
+		sleep(30)
+		guarana.say(h, "tock", i)
+	}
+}
+
 fn main() ! {
-	w := guarana.window(guarana.Options{title: "Probe", name: "probe", hidden: true, devtools: true, back: "#0F1A2E", html: embed("probe.html"), files: {"/app.js": "window.loaded = 'ação'", "/data.json": "{\"n\": 1}"}})?
+	loader := env("GUARANA_LOADER") or ""
+	if len(args()) > 0 { loader = args()[0] }
+	files := {"/app.js": "window.loaded = 'ação'", "/data.json": "{\"n\": 1}", "/a b.txt": "space"}
+	w := guarana.window(guarana.Options{title: "Probe", home: "probe", hidden: true, frameless: true, devtools: true, back: "#0F1A2E", loader: loader, html: embed("probe.html"), files: files, script: "window.early = typeof guarana"})?
 	hits := [0]
 	guarana.on(w, "add", (p Pair) => p.a + p.b)
 	guarana.on(w, "at", (i int) => [10, 20, 30][i])
@@ -20,6 +31,24 @@ fn main() ! {
 		for i in 0..n { guarana.emit(w, "tick", Pair{a: i, b: 2 * i}) }
 		return n
 	})
+	guarana.on(w, "slow", (_n Json) => {
+		spawn(_slowly, w.handle)
+		return true
+	})
+	guarana.on(w, "later", (ms int) => {
+		none_ := guarana.after(w, ms, () => guarana.emit(w, "tock", 99))
+		guarana.cancel(w, none_)
+		return guarana.after(w, ms, () => guarana.emit(w, "tock", ms)) > 0
+	})
+	guarana.on(w, "place", (_n Json) => frame.window_rect(w.handle))
+	w.on_drop = paths => guarana.emit(w, "dropped", paths)
+	w.on_note = text => println("note: ${text}")
+	asked := [0]
+	w.on_close = () => {
+		asked[0] += 1
+		println("asked to close")
+		return asked[0] > 1
+	}
 	guarana.run(w)?
 	println("closed")
 }

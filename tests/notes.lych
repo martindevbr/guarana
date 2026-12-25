@@ -1,0 +1,79 @@
+// Drives the example notes: a file from the arguments, closing into the tray, a second start.
+//   lychee run tests/notes.lych <notes.exe> [port] [picture.png]
+
+import "std/encoding"
+import "std/fs"
+import "std/http"
+import "std/json"
+import "std/proc"
+import "std/ws"
+
+struct _Target { url str  webSocketDebuggerUrl str  type str }
+
+fn _ask(ws Ws, method str, params str) !Json {
+	ws_send(ws, "{\"id\":1,\"method\":\"${method}\",\"params\":${params}}")?
+	while true {
+		j := json_parse(ws_read(ws)?)?
+		if json_get(j, "id") != none { return json_get(j, "result") or fail json_text(j) }
+	}
+	fail "closed"
+}
+
+fn _js(ws Ws, code str) !str {
+	r := _ask(ws, "Runtime.evaluate", "{\"awaitPromise\":true,\"returnByValue\":true,\"expression\":${json_encode(code)}}")?
+	v := json_get(r, "result") or JNull
+	return json_text(json_get(v, "value") or v)
+}
+
+fn _page(p Proc, port str) !Ws {
+	for _ in 0..200 {
+		if proc_wait(p, 50) != none { fail "the program ended" }
+		r := http_get("http://127.0.0.1:${port}/json") or continue
+		list := json_decode[[]_Target](r.body) or continue
+		for t in list {
+			if t.type == "page" && starts_with(t.url, "https://app.localhost") { return ws_connect(t.webSocketDebuggerUrl)? }
+		}
+	}
+	fail "no page"
+}
+
+fn _checks(ws Ws, exe str, home str, picture str, o RunOptions) ! {
+	shown := "new Promise(r => setTimeout(() => r(document.getElementById('name').textContent + '|' + document.getElementById('text').value), 500))"
+	assert _js(ws, shown)? == "\"one.txt|first ção\""
+	assert _js(ws, "document.getElementById('text').value += '!'; document.getElementById('text').oninput(); document.getElementById('name').textContent")? == "\"one.txt •\""
+	if picture != "" {
+		shot := _ask(ws, "Page.captureScreenshot", "{\"format\":\"png\"}")?
+		write_file(picture, str(base64_decode(json_decode[str](json_text(json_get(shot, "data") or JNull))?)?))?
+	}
+	assert _js(ws, "save().then(() => document.getElementById('name').textContent)")? == "\"one.txt\""
+	assert read_file(path_join(home, "one.txt"))? == "first ção!"
+	// a second start with another file: it ends, and the first shows the file
+	again := run([exe, "two.txt"], o)?
+	assert again.code == 0
+	assert _js(ws, shown)? == "\"two.txt|second\""
+	assert _js(ws, "guarana.call('load', '/not/there').catch(e => e.message.length > 5)")? == "true"
+	assert _js(ws, "document.documentElement.scrollWidth <= innerWidth")? == "true"
+}
+
+fn main() ! {
+	exe := full_path(args()[0])?
+	port := "9378"
+	picture := ""
+	if len(args()) > 1 { port = args()[1] }
+	if len(args()) > 2 { picture = args()[2] }
+	home := make_temp_dir()?
+	write_file(path_join(home, "one.txt"), "first ção")?
+	write_file(path_join(home, "two.txt"), "second")?
+	vars := {"LOCALAPPDATA": home, "GUARANA_HIDDEN": "1", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=${port}"}
+	o := RunOptions{joined: true, dir: home, env: vars, timeout: 10000}
+	p := proc_start([exe, "one.txt"], RunOptions{joined: true, dir: home, env: vars})?
+	why := error_of(attempt(() => _checks(_page(p, port)?, exe, home, picture, o))) or ""
+	proc_stop(p, 0)
+	for _ in 0..20 {
+		sleep(300)
+		delete_tree(home) catch _e { continue }
+		break
+	}
+	if why != "" { fail why }
+	println("notes: 0 failed")
+}

@@ -1,0 +1,109 @@
+// The windows of Windows for files and folders, and boxes with a question.
+
+import "std/fs"
+import "../sys"
+
+extern "ole32.dll" fn CoCreateInstance(class ptr, outer int, where int, iid ptr, out ptr) i32
+extern "shell32.dll" fn SHCreateItemFromParsingName(path ptr, bind int, iid ptr, out ptr) i32
+extern "user32.dll" fn MessageBoxW(h int, text ptr, title ptr, kind int) i32
+
+// All may be left out. `owner`: the handle of the window in front of which it opens. `folder`: where it begins; `name`: what
+// is suggested; `kinds`: pairs of a label and its patterns, `["Pictures", "*.png;*.jpg"]`; `extension`: added to a name without one.
+struct Ask { owner int  title str  folder str  name str  kinds []str  extension str }
+
+const _OPEN = "dc1c5a9c-e88a-4dde-a5a1-60f82a20aef7"
+const _IS_OPEN = "d57c7288-d4ad-4768-be02-9d969532d960"
+const _SAVE = "c0b4e2f3-ba21-4773-8dba-335ec946eb8b"
+const _IS_SAVE = "84bccd23-5fde-4cdb-aea4-af64b83d78ab"
+
+struct _Dialog { at int  texts []int }
+
+// The file that was chosen; none when the person gives up.
+fn open_file(a Ask) !?str { return _run(_dialog(a, _OPEN, _IS_OPEN, 0x1000)?, a.owner) }
+
+// Windows asks before an existing file is replaced.
+fn save_file(a Ask) !?str { return _run(_dialog(a, _SAVE, _IS_SAVE, 0)?, a.owner) }
+
+fn open_folder(a Ask) !?str { return _run(_dialog(a, _OPEN, _IS_OPEN, 0x20)?, a.owner) }
+
+// Says something, with a button to close it.
+fn message(owner int, title str, text str) { MessageBoxW(owner, sys.wide(text), sys.wide(title), _above(owner) | 0x40) }
+
+// Asks; the buttons "yes" and "no" are in the language of Windows. With `careful`, "no" is the one that Enter presses.
+fn ask(owner int, title str, text str, careful bool) bool {
+	return MessageBoxW(owner, sys.wide(text), sys.wide(title), _above(owner) | 0x24 | 0x100 * sys.bit(careful)) == 6
+}
+
+// Without a window of its own, a box would open behind the others.
+fn _above(owner int) int { return 0x10000 * sys.bit(owner == 0) }
+
+fn _keep(x _Dialog, text str) int {
+	p := sys.held(text)
+	append(x.texts, p)
+	return p
+}
+
+fn _dialog(a Ask, class str, iid str, more int) !_Dialog {
+	sys.com_start()
+	at := sys.filled(8, [])
+	code := CoCreateInstance(sys.guid(class), 0, 1, sys.guid(iid), at)
+	if code != 0 { fail sys.why(code) }
+	x := _Dialog{at: sys.get64(at, 0)}
+	// what is usual (asking before a file is replaced), and: only what has a path; the program stays in its own folder
+	sys.com_call(x.at, 9, [_options(x) | 0x48 | more])
+	if a.title != "" { sys.com_call(x.at, 17, [_keep(x, a.title)]) }
+	if a.name != "" { sys.com_call(x.at, 15, [_keep(x, a.name)]) }
+	n := len(a.kinds) / 2
+	if n > 0 {
+		list := sys.reserve(16 * n)
+		append(x.texts, list)
+		for i in 0..2 * n { sys.poke64(list + 8 * i, _keep(x, a.kinds[i])) }
+		sys.com_call(x.at, 4, [n, list])
+	}
+	if a.extension != "" { sys.com_call(x.at, 22, [_keep(x, a.extension)]) }
+	if is_dir(a.folder) && SHCreateItemFromParsingName(sys.wide(replace(a.folder, "/", "\\")), 0, sys.guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), at) == 0 {
+		sys.com_call(x.at, 12, [sys.get64(at, 0)])
+		sys.com_free(sys.get64(at, 0))
+	}
+	return x
+}
+
+fn _options(x _Dialog) int { return sys.com_out(x.at, 10, []) & 0xffffffff }
+
+fn _run(x _Dialog, owner int) ?str {
+	got := ""
+	if sys.com_call(x.at, 3, [owner]) == 0 {
+		item := sys.com_out(x.at, 20, [])
+		got = _path(item)
+		sys.com_free(item)
+	}
+	_free(x)
+	if got == "" { return none }
+	return got
+}
+
+// The path of a file of the shell.
+fn _path(item int) str {
+	p := sys.com_out(item, 5, [0x80058000])
+	s := sys.text_at(p)
+	sys.com_mem_free(p)
+	return s
+}
+
+fn _free(x _Dialog) {
+	for t in x.texts { sys.release(t) }
+	sys.com_free(x.at)
+}
+
+test "a dialog of files, not shown" {
+	x := _dialog(Ask{title: "Export", name: "Olá.json", kinds: ["Flows", "*.json"], extension: "json", folder: env("SystemRoot") or ""}, _SAVE, _IS_SAVE, 0)?
+	assert _options(x) & 0x4a == 0x4a
+	assert sys.com_read(x.at, 16) == "Olá.json"
+	place := sys.com_out(x.at, 13, [])
+	assert lower(_path(place)) == lower(env("SystemRoot") or "")
+	sys.com_free(place)
+	_free(x)
+	y := _dialog(Ask{}, _OPEN, _IS_OPEN, 0x20)?
+	assert _options(y) & 0x68 == 0x68
+	_free(y)
+}

@@ -1,0 +1,17 @@
+// Where a program without a console window writes.
+
+extern "kernel32.dll" fn AttachConsole(pid int) i32
+extern "kernel32.dll" fn GetStdHandle(which int) int
+extern "kernel32.dll" fn SetStdHandle(which int, h int) i32
+extern "kernel32.dll" fn GetFileType(h int) i32
+extern "kernel32.dll" fn CreateFileW(path ptr, mode int, share int, sec int, how int, flags int, t int) int
+
+// Into the console that started it, if there is one; from the Explorer, into nothing: without this the first `println`
+// would fail. A redirected output stays as it is.
+fn console() {
+	if GetFileType(GetStdHandle(-11)) != 0 { return }
+	name := "NUL"
+	if AttachConsole(-1) != 0 { name = "CONOUT$" }
+	h := CreateFileW(wide(name), 0x40000000, 3, 0, 3, 0, 0)
+	for which in [-11, -12] { SetStdHandle(which, h) }
+}

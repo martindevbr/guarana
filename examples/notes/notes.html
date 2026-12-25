@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Notes</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; height: 100vh; display: flex; flex-direction: column; font: 14px "Segoe UI", system-ui; color: #1b1716; background: #fff }
+  header { display: flex; align-items: center; gap: 6px; padding: 0 0 0 12px; height: 40px; background: #f3efec; user-select: none; flex: none }
+  h1 { flex: 1; min-width: 0; margin: 0; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  button { font: inherit; border: 0; background: none; padding: 5px 12px; border-radius: 4px; color: inherit }
+  button:hover { background: #e2dcd8 }
+  button:focus-visible { outline: 2px solid #1b1716 }
+  .win { width: 44px; height: 40px; padding: 0; border-radius: 0 }
+  .win:last-child:hover { background: #c4320f; color: #fff }
+  textarea { flex: 1; border: 0; padding: 16px; resize: none; outline: 0; font: 15px/1.6 Consolas, monospace; color: inherit; background: none }
+  .edge { position: fixed; z-index: 1 }
+</style>
+<header id="bar">
+  <h1 id="name">Untitled</h1>
+  <button id="open">Open</button><button id="save">Save</button>
+  <button class="win" aria-label="Minimize" onclick="guarana.window.minimize()">&#x2013;</button><button class="win" aria-label="Maximize" onclick="guarana.window.maximize()">&#x25a1;</button><button class="win" aria-label="Close" onclick="guarana.window.close()">&#x2715;</button>
+</header>
+<textarea id="text" aria-label="Note" spellcheck="false"></textarea>
+<script>
+  const $ = id => document.getElementById(id);
+  let path = '', kept = '';
+  const mark = () => { $('name').textContent = (path.split(/[\\/]/).pop() || 'Untitled') + ($('text').value === kept ? '' : ' •') };
+  const put = n => { if (!n.path) return; path = n.path; kept = $('text').value = n.text.replaceAll('\r\n', '\n'); kept = $('text').value; mark() };
+  const sorry = e => { $('name').textContent = e.message };
+  const may = () => $('text').value === kept || confirm('Leave the changes of this note?');
+  const save = async () => { const text = $('text').value, p = await guarana.call('save', { path, text }); if (p) { path = p; kept = text; mark() } };
+  $('open').onclick = () => { if (may()) guarana.call('open', 0).then(put).catch(sorry) };
+  $('save').onclick = () => save().catch(sorry);
+  $('text').oninput = mark;
+  addEventListener('keydown', e => { if (e.ctrlKey && e.key === 's') { e.preventDefault(); save().catch(sorry) } });
+  guarana.on('open', p => { if (may()) guarana.call('load', p).then(put).catch(sorry) });
+  $('bar').onmousedown = e => { if (e.button === 0 && !e.target.closest('button')) e.detail === 2 ? guarana.window.maximize() : guarana.window.drag() };
+  for (const [edge, at] of Object.entries({ n: 'top:0;left:6px;right:6px;height:4px', s: 'bottom:0;left:6px;right:6px;height:4px', w: 'left:0;top:6px;bottom:6px;width:4px', e: 'right:0;top:6px;bottom:6px;width:4px', nw: 'top:0;left:0;width:6px;height:6px', ne: 'top:0;right:0;width:6px;height:6px', sw: 'bottom:0;left:0;width:6px;height:6px', se: 'bottom:0;right:0;width:6px;height:6px' })) {
+    const d = document.createElement('div');
+    d.className = 'edge'; d.style.cssText = at + ';cursor:' + edge + '-resize';
+    d.onmousedown = () => guarana.window.resize(edge);
+    document.body.append(d);
+  }
+  guarana.call('begin', 0).then(put).catch(sorry).finally(() => guarana.window.show());
+</script>

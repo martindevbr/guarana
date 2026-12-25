@@ -1,0 +1,145 @@
+// What the Explorer shows of a program: icon, version, description; and that it opens no console window. The compiler does
+// not put them in; here they go into the finished exe, by the function that Windows has for it.
+
+import "std/fs"
+import "../sys"
+
+extern "kernel32.dll" fn BeginUpdateResourceW(path ptr, clean int) int
+extern "kernel32.dll" fn UpdateResourceW(h int, kind int, name int, lang int, data ptr, n int) i32
+extern "kernel32.dll" fn EndUpdateResourceW(h int, drop int) i32
+
+// It never asks for an administrator, nor does Windows guess an installer from its name; paths may be longer than 260
+// letters; UTF-8, which the library of the language counts on for arguments and paths.
+const _MANIFEST = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\"><trustInfo xmlns=\"urn:schemas-microsoft-com:asm.v3\"><security><requestedPrivileges><requestedExecutionLevel level=\"asInvoker\" uiAccess=\"false\"/></requestedPrivileges></security></trustInfo><compatibility xmlns=\"urn:schemas-microsoft-com:compatibility.v1\"><application><supportedOS Id=\"{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}\"/></application></compatibility><application xmlns=\"urn:schemas-microsoft-com:asm.v3\"><windowsSettings><activeCodePage xmlns=\"http://schemas.microsoft.com/SMI/2019/WindowsSettings\">UTF-8</activeCodePage><dpiAware xmlns=\"http://schemas.microsoft.com/SMI/2005/WindowsSettings\">true/pm</dpiAware><dpiAwareness xmlns=\"http://schemas.microsoft.com/SMI/2016/WindowsSettings\">PerMonitorV2</dpiAwareness><longPathAware xmlns=\"http://schemas.microsoft.com/SMI/2016/WindowsSettings\">true</longPathAware></windowsSettings></application><dependency><dependentAssembly><assemblyIdentity type=\"win32\" name=\"Microsoft.Windows.Common-Controls\" version=\"6.0.0.0\" processorArchitecture=\"*\" publicKeyToken=\"6595b64144ccf1df\" language=\"*\"/></dependentAssembly></dependency>{FILES}</assembly>"
+
+// DLLs that a program asks for at its birth and that Windows would look for beside it first: a site can leave a
+// dwmapi.dll in Downloads. With this only those of Windows count.
+const _SYSTEM_ONLY = ["bcrypt.dll", "bcryptprimitives.dll", "crypt32.dll", "cryptbase.dll", "cryptsp.dll", "dwmapi.dll", "icu.dll", "icuin.dll", "icuuc.dll", "msasn1.dll", "profapi.dll", "propsys.dll", "secur32.dll", "sspicli.dll", "uxtheme.dll", "version.dll", "winhttp.dll", "textshaping.dll", "windows.storage.dll", "wldp.dll", "userenv.dll", "apphelp.dll", "iphlpapi.dll", "mswsock.dll", "dnsapi.dll"]
+
+// `version`: "1.2.3". `icon`: the path of an .ico; without it the program keeps none. `console`: for a program of the
+// command line, which keeps its console.
+struct About { name str  description str  company str  copyright str  version str  icon str  console bool }
+
+fn _put16(b []byte, v int) {
+	append(b, byte(v & 255))
+	append(b, byte(v >> 8 & 255))
+}
+
+// A block of the version: its size, the size of the value, the kind, the name, the value and what is inside, in steps of 4.
+fn _block(name str, value []byte, letters bool, inside [][]byte) []byte {
+	b := make([]byte, 0)
+	n := len(value)
+	kind := 0
+	if letters {
+		n = len(value) / 2
+		kind = 1
+	}
+	_put16(b, 0)
+	_put16(b, n)
+	_put16(b, kind)
+	push(b, str(sys.wide(name)))
+	_pad(b)
+	push(b, str(value))
+	for x in inside {
+		_pad(b)
+		push(b, str(x))
+	}
+	b[0] = byte(len(b) & 255)
+	b[1] = byte(len(b) >> 8)
+	return b
+}
+
+fn _pad(b []byte) {
+	while len(b) % 4 != 0 { append(b, byte(0)) }
+}
+
+fn _numbers(version str) []int {
+	out := make([]int, 0)
+	for p in split(replace(split(version, "-")[0], "v", ""), ".") { append(out, min(65535, max(0, parse_int(p) or 0))) }
+	while len(out) < 4 { append(out, 0) }
+	return out
+}
+
+fn _version(a About, file str) []byte {
+	v := _numbers(a.version)
+	high := v[0] << 16 | v[1]
+	low := v[2] << 16 | v[3]
+	fixed := sys.filled(52, [0, 0xfeef04bd, 4, 0x10000, 8, high, 12, low, 16, high, 20, low, 24, 0x3f, 32, 0x40004, 36, 1])
+	texts := make([][]byte, 0)
+	for p in [["CompanyName", a.company], ["FileDescription", a.description], ["FileVersion", a.version], ["InternalName", a.name], ["LegalCopyright", a.copyright], ["OriginalFilename", file], ["ProductName", a.name], ["ProductVersion", a.version]] { append(texts, _block(p[0], sys.wide(p[1]), true, [])) }
+	none_ := make([]byte, 0)
+	table := _block("StringFileInfo", none_, true, [_block("040904b0", none_, true, texts)])
+	lang := make([]byte, 0)
+	_put16(lang, 0x409)
+	_put16(lang, 1200)
+	return _block("VS_VERSION_INFO", fixed, false, [table, _block("VarFileInfo", none_, true, [_block("Translation", lang, false, [])])])
+}
+
+// Puts it all into the exe at `path`, which must not be running. Doing it again replaces what was there. A signature comes
+// after this.
+fn program(path str, a About) ! {
+	b := bytes(read_file(path)?)
+	pe := _header(b) or fail "not a program: ${path}"
+	b[pe + 92] = byte(2 + sys.bit(a.console))
+	write_file(path, str(b))?
+	h := BeginUpdateResourceW(sys.wide(replace(path, "/", "\\")), 0)
+	if h == 0 { fail "${path}: ${sys.why_last()}" }
+	why := error_of(_fill(h, path_name(path), a))
+	if EndUpdateResourceW(h, sys.bit(why != none)) == 0 && why == none { fail "${path}: ${sys.why_last()}" }
+	if x := why { fail x }
+}
+
+fn _header(b []byte) ?int {
+	if len(b) < 256 || b[0] != 'M' || b[1] != 'Z' { return none }
+	pe := sys.get32(b, 60)
+	if pe + 96 > len(b) || b[pe] != 'P' || (b[pe + 92] != 3 && b[pe + 92] != 2) { return none }
+	return pe
+}
+
+fn _fill(h int, file str, a About) ! {
+	if a.icon != "" { _icon(h, a.icon)? }
+	v := _version(a, file)
+	files := join(map(_SYSTEM_ONLY, f => "<file name=\"${f}\" loadFrom=\"%SystemRoot%\\system32\\${f}\"/>"), "")
+	_put(h, 16, 1, 0x409, v)?
+	_put(h, 24, 1, 0, bytes(replace(_MANIFEST, "{FILES}", files)))?
+}
+
+fn _put(h int, kind int, name int, lang int, data []byte) ! {
+	if UpdateResourceW(h, kind, name, lang, data, len(data)) == 0 { fail sys.why_last() }
+}
+
+// Each picture of the .ico on its own, and the list of them.
+fn _icon(h int, path str) ! {
+	b := bytes(read_file(path)?)
+	n := 0
+	if len(b) > 6 { n = int(b[4]) | int(b[5]) << 8 }
+	if n == 0 || len(b) < 6 + 16 * n { fail "not an icon: ${path}" }
+	group := b[..6]
+	for i in 0..n {
+		e := b[6 + 16 * i..22 + 16 * i]
+		size := sys.get32(e, 8)
+		at := sys.get32(e, 12)
+		if at + size > len(b) { fail "an icon that is cut off: ${path}" }
+		_put(h, 3, i + 1, 0, b[at..at + size])?
+		append(group, e[..12]...)
+		_put16(group, i + 1)
+	}
+	_put(h, 14, 1, 0, group)?
+}
+
+test "version" {
+	assert _numbers("v3.0.12-beta.1") == [3, 0, 12, 0] && _numbers("x") == [0, 0, 0, 0]
+	v := _version(About{name: "Name", version: "1.2.3"}, "name.exe")
+	assert sys.get32(v, 0) & 0xffff == len(v) && contains(str(v), str(sys.wide("ProductVersion")))
+}
+
+test "a program gets its version, and what is none is refused" {
+	exe := path_join(make_temp_dir()?, "copy.exe")
+	copy_file(exe_path(), exe)?
+	program(exe, About{name: "Name ção", version: "1.2.3", icon: "assets/icon.ico"})?
+	size := file_size(exe)?
+	program(exe, About{name: "Name ção", version: "1.2.4", icon: "assets/icon.ico"})?
+	assert contains(read_file(exe)?, str(sys.wide("Name ção"))) && abs(file_size(exe)? - size) < 1024
+	assert error_of(program(exe, About{icon: "LICENSE"})) != none && error_of(program("LICENSE", About{})) != none
+	delete_tree(path_parent(exe))?
+}

@@ -1,5 +1,13 @@
 <!doctype html>
 <title>Probe page</title>
 <script src="/app.js"></script>
-<script>window.ticks = []; guarana.on('tick', t => ticks.push(t.a + t.b))</script>
+<script>
+  window.ticks = []; window.tocks = []; window.max = []; window.dropped = [];
+  guarana.on('tick', t => ticks.push(t.a + t.b));
+  guarana.on('tock', t => tocks.push(t));
+  guarana.on('window', s => max.push(s.max));
+  guarana.on('dropped', l => dropped.push(...l));
+  window.wait = async f => { for (let i = 0; i < 60 && !f(); i++) await new Promise(r => setTimeout(r, 50)); return f() };
+</script>
+<body style="margin:0;height:100vh">
 <iframe srcdoc="<script>try { chrome.webview.postMessage(JSON.stringify({ id: 1, name: 'hit', arg: null })); parent.posted = true } catch (e) { }</script>"></iframe>

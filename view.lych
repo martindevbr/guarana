@@ -1,6 +1,7 @@
 // The page inside of the window: WebView2, the engine of Edge that comes with Windows 11. What a page wants from outside
 // (an address, a permission, a new window) is decided here by the origin of who asks.
 
+import "frame"
 import "sys"
 
 extern "kernel32.dll" "EncodePointer" fn _pointer1(f fn(int) int) int
@@ -14,6 +15,7 @@ const _NEW_CONTROLLER = 3
 const _NEW_RESPONSE = 4
 const _VISIBLE = 4
 const _BOUNDS = 6
+const _ZOOM = 8
 const _FOCUS = 12
 const _MOVED = 23
 const _CLOSE = 24
@@ -24,10 +26,37 @@ const _BACK_COLOR = 27
 const _SETTINGS = 3
 const _GO = 5
 const _RUN_ALWAYS = 27
+const _RUN = 29
 const _RELOAD = 31
 const _POST = 32
+const _BROWSER = 37
 const _TITLE_NOW = 48
+const _DEVTOOLS = 51
 const _FILTER = 57
+const _MEMORY = 120
+
+// Of the page, in the queue of the window: it is ready; it could not be opened (a = code); a message (text = who, line break,
+// message); files were dropped on it (who, then a path on each line); its title; an address for the browser; it crashed
+// (a = kind); it asks for a file (a = the request, b = its deferral, text = address).
+const _EV_READY = 0x10001
+const _EV_FAILED = 0x10002
+const _EV_MESSAGE = 0x10003
+const _EV_TITLE = 0x10004
+const _EV_OUTSIDE = 0x10005
+const _EV_CRASHED = 0x10006
+const _EV_ASKED = 0x10007
+const _EV_DROPPED = 0x10008
+
+// Places in the block of the window, from frame.AT_OWN on.
+const _CONTROLLER = 64
+const _VIEW = 72
+const _ENVIRONMENT = 80
+const _ORIGIN = 88
+const _OTHER = 96
+const _BACK = 104
+const _POPUPS = 112
+const _FRAMELESS = 120
+const _FULL = 128
 
 // The notices asked from the page, by the method that starts them; the first three are answers of the beginning itself.
 const _ENV = 1
@@ -52,7 +81,7 @@ fn _object(data int, what int, methods []int) int {
 	at := o + 24
 	for list in [[_pointer3(_query), _pointer1(_count), _pointer1(_count)], methods] {
 		for m in list {
-			sys.poke64(at, DecodePointer(m))
+			sys.poke64(at, frame.DecodePointer(m))
 			at += 8
 		}
 	}
@@ -107,7 +136,7 @@ fn _option_keep(this int, v int) int { return 0 }
 fn _on_event(this int, a int, b int) int {
 	s := sys.read64(this + 8)
 	what := sys.read64(this + 16)
-	if cell(s, _WINDOW) == 0 { return 0 }
+	if frame.cell(s, frame.AT_WINDOW) == 0 { return 0 }
 	if what == _ENV || what == _CONTROL {
 		code := a & 0xffffffff
 		if code == 0 && b == 0 { code = 0x80004005 }
@@ -115,19 +144,19 @@ fn _on_event(this int, a int, b int) int {
 			// it stays with us
 			sys.com_call(b, 1, [])
 			if what == _CONTROL { _view_ready(s, b) } else {
-				set_cell(s, _ENVIRONMENT, b)
-				code = sys.com_call(b, _NEW_CONTROLLER, [cell(s, _WINDOW), _handler(s, _CONTROL)])
+				frame.set_cell(s, _ENVIRONMENT, b)
+				code = sys.com_call(b, _NEW_CONTROLLER, [frame.cell(s, frame.AT_WINDOW), _handler(s, _CONTROL)])
 			}
 		}
-		if code != 0 { push_event(s, EV_FAILED, code, 0, "") }
+		if code != 0 { frame.push_event(s, _EV_FAILED, code, 0, "") }
 		return 0
 	}
 	if what == _TITLE {
-		push_event(s, EV_TITLE, 0, 0, sys.com_read(cell(s, _VIEW), _TITLE_NOW))
+		frame.push_event(s, _EV_TITLE, 0, 0, sys.com_read(frame.cell(s, _VIEW), _TITLE_NOW))
 		return 0
 	}
 	if what == _FAILURE {
-		push_event(s, EV_CRASHED, sys.com_out(b, 3, []) & 0xff, 0, "")
+		frame.push_event(s, _EV_CRASHED, sys.com_out(b, 3, []) & 0xff, 0, "")
 		return 0
 	}
 	if what == _ASK {
@@ -135,79 +164,128 @@ fn _on_event(this int, a int, b int) int {
 		wait := sys.com_out(b, 6, [])
 		sys.com_call(b, 1, [])
 		ask := sys.com_out(b, 3, [])
-		push_event(s, EV_ASKED, b, wait, sys.com_read(ask, 3))
+		frame.push_event(s, _EV_ASKED, b, wait, sys.com_read(ask, 3))
 		sys.com_free(ask)
 		return 0
 	}
 	// who it came from, or where it wants to go
 	uri := sys.com_read(b, 3)
-	if what == _MESSAGE { push_event(s, EV_MESSAGE, 0, 0, uri + "\n" + sys.com_read(b, 5)) } else if what == _PERMISSION {
+	if what == _MESSAGE {
+		text := sys.com_read(b, 5)
+		// a giant one would only fill the memory
+		if len(text) <= _MOST { frame.push_event(s, _EV_MESSAGE, 0, 0, uri + "\n" + text) }
+		if files := _files(b) { frame.push_event(s, _EV_DROPPED, 0, 0, uri + "\n" + files) }
+	} else if what == _PERMISSION {
 		sys.com_call(b, 7, [2 - sys.bit(_ours(s, uri))])
-	} else if what == _NEW || (uri != "about:blank" && !_ours(s, uri)) {
+	} else {
+		new := what == _NEW
+		if uri == "about:blank" && !new { return 0 }
+		ours := _ours(s, uri) || (uri == "about:blank" && new)
+		if ours && (!new || frame.cell(s, _POPUPS) != 0) { return 0 }
 		stop := 8
 		clicked := 4
-		if what == _NEW {
+		if new {
 			stop = 6
 			clicked = 8
 		}
 		sys.com_call(b, stop, [1])
 		// without a click behind it, a page could open windows of the browser without end
-		if !_ours(s, uri) && sys.com_out(b, clicked, []) & 1 != 0 { push_event(s, EV_OUTSIDE, 0, 0, uri) }
+		if !ours && sys.com_out(b, clicked, []) & 1 != 0 { frame.push_event(s, _EV_OUTSIDE, 0, 0, uri) }
 	}
 	return 0
 }
 
-fn _ours(s int, uri str) bool { return uri != "" && origin_of(uri) == sys.text_at(cell(s, _ORIGIN)) }
+const _MOST = 64000000
+
+fn _ours(s int, uri str) bool {
+	o := origin_of(uri)
+	return o != "" && (o == sys.text_at(frame.cell(s, _ORIGIN)) || o == sys.text_at(frame.cell(s, _OTHER)))
+}
+
+// The paths of the files that were dropped on the page, one on each line.
+fn _files(args int) ?str {
+	more := sys.com_as(args, "06fc7ab7-c90c-4297-9389-33ca01cf6d5e")
+	list := sys.com_out(more, 6, [])
+	out := []
+	for i in 0..min(1000, sys.com_out(list, 3, []) & 0xffffffff) {
+		x := sys.com_out(list, 4, [i])
+		f := sys.com_as(x, "f2c19559-6bc1-4583-a757-90021be9afec")
+		if f != 0 { append(out, sys.com_read(f, 3)) }
+		sys.com_free(f)
+		sys.com_free(x)
+	}
+	sys.com_free(list)
+	sys.com_free(more)
+	if len(out) == 0 { return none }
+	return join(out, "\n")
+}
 
 fn _view_ready(s int, c int) {
-	set_cell(s, _CONTROLLER, c)
+	frame.set_cell(s, _CONTROLLER, c)
 	v := sys.com_out(c, _PAGE, [])
-	set_cell(s, _VIEW, v)
+	frame.set_cell(s, _VIEW, v)
 	_view_fit(s)
 	// said in so many words: made in a window that is still hidden, the page would think itself hidden and not paint
 	sys.com_call(c, _VISIBLE, [1])
-	sys.com_set(c, "c979903e-d4ca-4228-92eb-47ee3fa96eab", [_BACK_COLOR, 255 | _colorref(cell(s, _BACK)) << 8])
+	sys.com_set(c, "c979903e-d4ca-4228-92eb-47ee3fa96eab", [_BACK_COLOR, 255 | frame.colorref(frame.cell(s, _BACK)) << 8])
 	// where the number of each subscription goes; nobody uses it
 	token := sys.reserve(8)
 	for what in [_MESSAGE, _NAVIGATE, _NEW, _PERMISSION, _TITLE, _FAILURE, _ASK] { sys.com_call(v, what, [_handler(s, what), token]) }
 	sys.release(token)
-	push_event(s, EV_READY, 0, 0, "")
+	frame.push_event(s, _EV_READY, 0, 0, "")
 }
 
-// The folder of the installed WebView2; "" when there is none.
+// Where people get WebView2 when it is missing. Windows 11 has it.
+const WEBVIEW2 = "https://developer.microsoft.com/microsoft-edge/webview2/"
+
+// The folder of the installed WebView2, whose last part is its version; "" when there is none.
 fn engine() str {
 	key := "Microsoft\\EdgeUpdate\\ClientState\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
-	for at in [sys.reg_text(sys.MACHINE, "SOFTWARE\\WOW6432Node\\" + key, "EBWebView"), sys.reg_text(sys.USER, "Software\\" + key, "EBWebView")] {
-		if at != "" { return at }
-	}
-	return ""
+	at := sys.reg_text(sys.MACHINE, "SOFTWARE\\WOW6432Node\\" + key, "EBWebView")
+	if at != "" { return at }
+	return sys.reg_text(sys.USER, "Software\\" + key, "EBWebView")
 }
 
-// Begins to open WebView2; the result comes as EV_READY or EV_FAILED. This is what Microsoft's WebView2Loader does: it
-// finds the installed engine and calls it, so the program needs no DLL beside it.
-fn _view_open(s int, data str) ! {
-	at := engine()
-	if at == "" { fail NO_ENGINE }
-	call := sys.function_of("${at}\\EBWebView\\x64\\EmbeddedBrowserWebView.dll", "CreateWebViewEnvironmentWithOptionsInternal")
-	if call == 0 { fail "${NO_ENGINE}: ${at}" }
+// Begins to open WebView2; the result comes as _EV_READY or _EV_FAILED. Without a `loader` this does what Microsoft's
+// WebView2Loader.dll does: it finds the installed engine and calls the same function of it, which is not documented. With
+// one, that DLL does it; only its whole path is taken, so that none is ever looked for.
+fn _view_open(s int, data str, loader str) ! {
 	d := sys.held(data)
-	code := sys.call_at(call, [1, 0, d, _options("100.0.1185.0"), _handler(s, _ENV)])
+	args := [0, d, _options("100.0.1185.0"), _handler(s, _ENV)]
+	call := 0
+	if loader != "" {
+		if !_whole_path(loader) { fail "the loader needs its whole path: ${loader}" }
+		call = sys.function_of(loader, "CreateCoreWebView2EnvironmentWithOptions")
+		if call == 0 { fail "this is not Microsoft's WebView2Loader.dll: ${loader}" }
+	} else {
+		at := engine()
+		if at == "" { fail "This program needs Microsoft Edge WebView2, which is not installed. It is at ${WEBVIEW2}" }
+		call = sys.function_of("${at}\\EBWebView\\x64\\EmbeddedBrowserWebView.dll", "CreateWebViewEnvironmentWithOptionsInternal")
+		if call == 0 { fail "The Microsoft Edge WebView2 in ${at} cannot be opened: it is damaged or newer than this program knows. A new one is at ${WEBVIEW2}" }
+		args = [1, 0, d, args[2], args[3]]
+	}
+	code := sys.call_at(call, args)
 	sys.release(d)
-	if code != 0 { fail "WebView2: ${sys.why(code)}" }
+	if code != 0 { fail _not_open(code) }
 }
 
-const NO_ENGINE = "Microsoft Edge WebView2 is not installed"
+fn _not_open(code int) str { return "Microsoft Edge WebView2 did not open: ${sys.why(code)}. A new one is at ${WEBVIEW2}" }
+
+// "C:\...": not a name to be searched for, nor a share.
+fn _whole_path(path str) bool { return len(path) > 3 && is_letter(path[0]) && path[1] == ':' && (path[2] == '\\' || path[2] == '/') && !contains(path, "..") }
 
 // Before the first page: `origin` is the address that belongs to the program and `script` runs before each page of it.
 fn _view_setup(s int, devtools bool, script str, origin str, serves bool) {
-	v := cell(s, _VIEW)
-	set_cell(s, _ORIGIN, sys.held(origin))
+	v := frame.cell(s, _VIEW)
+	frame.set_cell(s, _ORIGIN, sys.held(origin))
 	set := sys.com_out(v, _SETTINGS, [])
 	tools := sys.bit(devtools)
-	// status bar, developer tools, menu of the right button, objects of the program
-	for p in [[10, 0], [12, tools], [14, tools], [16, 0]] { sys.com_call(set, p[0], [p[1]]) }
+	// status bar, developer tools, menu of the right button, objects of the program, zoom by the wheel
+	for p in [[10, 0], [12, tools], [14, tools], [16, 0], [18, 0]] { sys.com_call(set, p[0], [p[1]]) }
 	// F5, Ctrl+P... belong to a browser, not to a program
-	sys.com_set(set, "fdb5ab74-af33-4854-84f0-0a631deb5eba", [24, tools])
+	sys.com_set(set, "fdb5ab74-af33-4854-84f0-0a631deb5eba", [24, 0])
+	// nothing that is typed goes to the autofill or the passwords of the browser
+	sys.com_set(set, "cb56846c-4168-4d53-b04f-03b6d6796ff2", [26, 0, 28, 0])
 	sys.com_free(set)
 	if serves {
 		p := sys.held(origin + "/*")
@@ -217,12 +295,12 @@ fn _view_setup(s int, devtools bool, script str, origin str, serves bool) {
 	sys.com_text(v, _RUN_ALWAYS, script)
 }
 
-// Answers a request that EV_ASKED brought.
-fn _view_answer(s int, e Event, status int, kind str, body str) {
+// Answers a request that _EV_ASKED brought.
+fn _view_answer(s int, e frame.Event, status int, kind str, body str) {
 	stream := SHCreateMemStream(body, len(body))
 	reason := sys.held("OK")
 	head := sys.held("Content-Type: ${kind}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff")
-	r := sys.com_out(cell(s, _ENVIRONMENT), _NEW_RESPONSE, [stream, status, reason, head])
+	r := sys.com_out(frame.cell(s, _ENVIRONMENT), _NEW_RESPONSE, [stream, status, reason, head])
 	sys.com_call(e.a, 5, [r])
 	sys.com_call(e.b, 3, [])
 	for o in [r, stream, e.b, e.a] { sys.com_free(o) }
@@ -231,20 +309,37 @@ fn _view_answer(s int, e Event, status int, kind str, body str) {
 }
 
 fn _view_fit(s int) {
-	h := cell(s, _WINDOW)
-	if cell(s, _CONTROLLER) == 0 || IsIconic(h) != 0 { return }
+	h := frame.cell(s, frame.AT_WINDOW)
+	if frame.cell(s, _CONTROLLER) == 0 || frame.is_min(h) { return }
 	// a structure of 16 bytes goes by its address
-	p := sys.held_bytes(_rect_bytes(_inside(h)))
-	sys.com_call(cell(s, _CONTROLLER), _BOUNDS, [p])
+	p := sys.held_bytes(frame.rect_bytes(frame.inside(h)))
+	sys.com_call(frame.cell(s, _CONTROLLER), _BOUNDS, [p])
 	sys.release(p)
 }
 
-fn _view_moved(s int) { sys.com_call(cell(s, _CONTROLLER), _MOVED, []) }
+fn _view_moved(s int) { sys.com_call(frame.cell(s, _CONTROLLER), _MOVED, []) }
 
-fn _view_focus(s int) { sys.com_call(cell(s, _CONTROLLER), _FOCUS, [0]) }
+fn _view_focus(s int) { sys.com_call(frame.cell(s, _CONTROLLER), _FOCUS, [0]) }
+
+fn _view_text(s int, method int, text str) { sys.com_text(frame.cell(s, _VIEW), method, text) }
+
+// A hidden page goes on, but the browser gives back what memory it can.
+fn _view_rest(s int, resting bool) { sys.com_set(frame.cell(s, _VIEW), "6921f954-79b0-437f-a997-c85811897c68", [_MEMORY, sys.bit(resting)]) }
 
 fn _view_close(s int) {
-	sys.com_call(cell(s, _CONTROLLER), _CLOSE, [])
-	set_cell(s, _CONTROLLER, 0)
-	set_cell(s, _VIEW, 0)
+	// windows that the page opened belong to the browser and would keep it open
+	if frame.cell(s, _POPUPS) != 0 {
+		browser := sys.com_out(frame.cell(s, _VIEW), _BROWSER, []) & 0xffffffff
+		for h in frame.top_windows() {
+			if browser != 0 && frame.owner_of(h) == browser && frame.IsWindowVisible(h) != 0 { frame.PostMessageW(h, frame.EV_CLOSE, 0, 0) }
+		}
+	}
+	sys.com_call(frame.cell(s, _CONTROLLER), _CLOSE, [])
+	frame.set_cell(s, _CONTROLLER, 0)
+	frame.set_cell(s, _VIEW, 0)
+}
+
+test "a loader needs its whole path" {
+	for good in ["C:\\a\\WebView2Loader.dll", "d:/x.dll"] { assert _whole_path(good) }
+	for bad in ["", "WebView2Loader.dll", ".\\x.dll", "\\\\srv\\x\\y.dll", "C:x.dll", "\\x.dll", "C:\\a\\..\\x.dll"] { assert !_whole_path(bad) }
 }

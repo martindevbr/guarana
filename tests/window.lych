@@ -13,9 +13,18 @@ extern "user32.dll" fn GetWindowTextA(h int, b ptr, n int) i32
 
 struct _Target { url str  webSocketDebuggerUrl str  type str }
 
+fn _ask(ws Ws, method str, params str) str {
+	ws_send(ws, "{\"id\":1,\"method\":\"${method}\",\"params\":${params}}") catch e { return "send: ${e}" }
+	while true {
+		text := ws_read(ws) catch e { return "read: ${e}" }
+		// between the answers it tells what happens to the page
+		if starts_with(text, "{\"id\"") { return text }
+	}
+	return ""
+}
+
 fn _js(ws Ws, code str) str {
-	ws_send(ws, "{\"id\":1,\"method\":\"Runtime.evaluate\",\"params\":{\"awaitPromise\":true,\"returnByValue\":true,\"expression\":${json_encode(code)}}}") catch e { return "send: ${e}" }
-	text := ws_read(ws) catch e { return "read: ${e}" }
+	text := _ask(ws, "Runtime.evaluate", "{\"awaitPromise\":true,\"returnByValue\":true,\"expression\":${json_encode(code)}}")
 	j := json_parse(text) or return text
 	r := json_get(json_get(j, "result") or JNull, "result") or return text
 	return json_text(json_get(r, "value") or r)
@@ -53,6 +62,17 @@ fn _checks(ws Ws, bad []str) {
 		["a frame of nobody is not heard", "window.posted && guarana.call('hit')", "1"],
 		["storage", "localStorage.setItem('a', '1'); localStorage.getItem('a')", "\"1\""],
 		["no window of the browser", "window.open('/') === null", "true"],
+		["another site is not opened", "window.open('https://example.invalid/') === null", "true"],
+		["a file with a space", "fetch('/a b.txt').then(r => r.text())", "\"space\""],
+		["the script before the page", "early", "\"object\""],
+		["from another thread", "guarana.call('slow').then(() => wait(() => tocks.join() === '0,1,2'))", "true"],
+		["later, and not what was cancelled", "tocks = []; guarana.call('later', 50).then(() => new Promise(r => setTimeout(() => r(tocks.join()), 400)))", "\"50\""],
+		["frameless: the page is the window", "guarana.call('place').then(p => p.w === Math.round(innerWidth * devicePixelRatio) && p.h === Math.round(innerHeight * devicePixelRatio))", "true"],
+		["maximize, and back", "guarana.window.maximize().then(() => wait(() => max.join() === 'true')).then(() => guarana.window.maximize()).then(() => wait(() => max.join() === 'true,false'))", "true"],
+		["full screen", "guarana.window.full(true).then(() => wait(() => innerWidth === screen.width && innerHeight === screen.height))", "true"],
+		["and back", "guarana.window.full(false).then(() => wait(() => innerWidth < screen.width))", "true"],
+		["the program may say no to closing", "guarana.window.close().then(() => guarana.call('at', 1))", "20"],
+		["an unknown wish for the window", "guarana.call('window.fly').catch(e => e.message)", "\"no such call: window.fly\""],
 		["another site stays out", "location.href = 'https://example.invalid/'; new Promise(r => setTimeout(() => r(location.host), 300))", "\"app.localhost\""],
 	] {
 		got := _js(ws, c[1])
@@ -68,7 +88,7 @@ fn main() ! {
 	if len(args()) > 1 { port = args()[1] }
 	home := make_temp_dir()?
 	out := path_join(home, "out.txt")
-	p := proc_start([args()[0]], RunOptions{output: out, joined: true, env: {"LOCALAPPDATA": home, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=${port}"}})?
+	p := proc_start([args()[0]], RunOptions{output: out, joined: true, env: {"GUARANA_LOADER": env("GUARANA_LOADER") or "", "LOCALAPPDATA": home, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=${port}"}})?
 	bad := make([]str, 0)
 	ws := _page(p, port) catch e {
 		proc_stop(p, 0)
@@ -76,13 +96,34 @@ fn main() ! {
 		fail e
 	}
 	_checks(ws, bad)
+	dropped := path_join(home, "ação.txt")
+	write_file(dropped, "x")?
+	for kind in ["dragEnter", "dragOver", "drop"] { _ask(ws, "Input.dispatchDragEvent", "{\"type\":\"${kind}\",\"x\":100,\"y\":200,\"data\":{\"items\":[],\"files\":[${json_encode(replace(dropped, "/", "\\"))}],\"dragOperationsMask\":1}}") }
+	paths := _js(ws, "wait(() => dropped.length > 0).then(() => dropped.join())")
+	if !contains(paths, "ação.txt") { append(bad, "a dropped file: ${paths}") }
+	// the process of the page falls: it comes back by itself
+	ws_send(ws, "{\"id\":1,\"method\":\"Page.crash\"}")?
+	sleep(1500)
+	again := _page(p, port)?
+	after := ""
+	for _ in 0..25 {
+		after = _js(again, "guarana.call('add', {a: 1, b: 1})")
+		if after == "2" { break }
+		sleep(200)
+	}
+	if after != "2" { append(bad, "after a crash: ${after}") }
 	h := FindWindowW(bytes("G\x00u\x00a\x00r\x00a\x00n\x00a\x00\x00\x00"), 0)
 	b := make([]byte, 100, 0)
 	if str(b[..GetWindowTextA(h, b, 100)]) != "Probe page" { append(bad, "title of the window") }
 	PostMessageW(h, 0x10, 0, 0)
 	if (proc_wait(p, 8000) or -1) != 0 { append(bad, "it ends when closed") }
 	proc_stop(p, 0)
+	if len(bad) > 0 { println(read_file(out) or "") }
 	if !contains(read_file(out) or "", "closed") { append(bad, "run comes back") }
+	broken := run([args()[0], "C:\\Windows\\System32\\version.dll"], RunOptions{env: {"LOCALAPPDATA": home}})?
+	if broken.code == 0 || !contains(broken.err + broken.out, "not Microsoft's WebView2Loader.dll") { append(bad, "a wrong loader: ${broken.err}") }
+	searched := run([args()[0], "WebView2Loader.dll"], RunOptions{env: {"LOCALAPPDATA": home}})?
+	if !contains(searched.err + searched.out, "needs its whole path") { append(bad, "a loader that would be searched for: ${searched.err}") }
 	for _ in 0..20 {
 		sleep(300)
 		delete_tree(home) catch _e { continue }

@@ -1,0 +1,210 @@
+// What a program, or its page, does with the window.
+
+import "std/fs"
+import "std/json"
+import "frame"
+import "sys"
+
+extern "dwmapi.dll" fn DwmExtendFrameIntoClientArea(h int, m ptr) i32
+
+// Windows calls this for every message of the window.
+fn _on_message(h int, what int, a int, b int) int {
+	m := what & 0xffffffff
+	s := frame.GetWindowLongPtrW(h, frame.OURS)
+	if s != 0 {
+		if m == frame.EV_SIZED { _view_fit(s) }
+		if m == frame.EV_MOVED { sys.com_call(frame.cell(s, _CONTROLLER), _MOVED, []) }
+		if m == 7 {
+			sys.com_call(frame.cell(s, _CONTROLLER), _FOCUS, [0])
+			return 0
+		}
+		// frameless, the whole window is the page; maximized, Windows makes it larger than the screen, and the rest goes here
+		if m == 0x83 && a != 0 && frame.cell(s, _FRAMELESS) != 0 {
+			if frame.is_max(h) && frame.cell(s, _FULL) == 0 {
+				k := frame.dpi_of(h)
+				extra := frame.GetSystemMetricsForDpi(92, k)
+				dx := frame.GetSystemMetricsForDpi(32, k) + extra
+				dy := frame.GetSystemMetricsForDpi(33, k) + extra
+				r := frame.rect_of(sys.peek(b, 16), 0)
+				sys.poke(b, frame.rect_bytes(frame.Rect{x: r.x + dx, y: r.y + dy, w: r.w - 2 * dx, h: r.h - 2 * dy}))
+			}
+			return 0
+		}
+	}
+	return frame.on_basic(s, h, m, a, b)
+}
+
+fn _window_new(s int, o Options) !int {
+	at := 0
+	if o.hidden { at = -20000 }
+	r := frame.Rect{x: at, y: at, w: 800, h: 600}
+	// without a frame it still has the style of a usual window: snapping, animations and the shadow stay those of Windows
+	h := frame.window_new(s, frame.encoded(_on_message), "Guarana", o.title, 0x00cf0000, 0x08000080 * sys.bit(o.hidden), r, 0)?
+	frame.set_cell(s, frame.AT_WINDOW, h)
+	if o.frameless {
+		frame.set_cell(s, _FRAMELESS, 1)
+		DwmExtendFrameIntoClientArea(h, sys.filled(16, [12, 1]))
+		// the new style counts only after Windows has measured the frame again
+		frame.SetWindowPos(h, 0, r.x, r.y, r.w, r.h, 0x34)
+	}
+	caption := -1
+	if o.frameless { caption = frame.color_of(o.back) }
+	frame.paint_frame(h, o.dark, caption)
+	return h
+}
+
+// Goes to an address of the program; "" is its first page.
+fn go(w Window, url str) {
+	to := url
+	if to == "" { to = w.options.url }
+	if to == "" || starts_with(to, "/") { to = w.origin + "/" + to[min(1, len(to))..] }
+	_view_text(w.at, _GO, to)
+}
+
+// Lets a second site be shown in the window, and call; `w.from` tells which one calls. "" takes it back.
+fn trust(w Window, url str) {
+	old := frame.cell(w.at, _OTHER)
+	frame.set_cell(w.at, _OTHER, sys.held(origin_of(url)))
+	sys.release(old)
+}
+
+// Runs a script in the page that is shown. Never put a text into it that came from outside: `emit` is for that.
+fn run_js(w Window, script str) { _view_text(w.at, _RUN, script) }
+
+fn zoom(w Window, factor float) { sys.com_real(frame.cell(w.at, _CONTROLLER), _ZOOM, min(5.0, max(0.25, factor))) }
+
+fn devtools(w Window) { sys.com_call(frame.cell(w.at, _VIEW), _DEVTOOLS, []) }
+
+// Shows it, or brings it to the front.
+fn show(w Window) {
+	frame.timer(w.handle, _T_SHOW, 0)
+	_view_rest(w.at, false)
+	if w.shown {
+		if w.options.hidden { frame.ShowWindow(w.handle, frame.SHOW_QUIET) } else { frame.bring_front(w.handle) }
+		return
+	}
+	w.shown = true
+	how := frame.SHOW_NORMAL
+	if w.max { how = frame.SHOW_MAX }
+	if w.options.hidden { how = frame.SHOW_QUIET }
+	frame.ShowWindow(w.handle, how)
+	if !w.options.hidden { frame.bring_front(w.handle) }
+	if f := w.on_show { f() }
+}
+
+// The page goes on while it is hidden; the way back is `show`, from an icon in the tray for example.
+fn hide(w Window) {
+	frame.ShowWindow(w.handle, frame.SHOW_NONE)
+	_view_rest(w.at, true)
+}
+
+// As with its button: asks `on_close`.
+fn close(w Window) {
+	if f := w.on_close {
+		if !f() { return }
+	}
+	quit(w)
+}
+
+// Maximizes, or brings the size from before back.
+fn maximize(w Window, on bool) {
+	if on == frame.is_max(w.handle) { return }
+	how := frame.SHOW_RESTORE
+	if on { how = frame.SHOW_MAX }
+	frame.ShowWindow(w.handle, how)
+}
+
+fn minimize(w Window) { frame.ShowWindow(w.handle, frame.SHOW_MIN) }
+
+// Dark or light frame; `caption`, "#RRGGBB", is the color of the title bar on Windows 11.
+fn paint(w Window, dark bool, caption str) { frame.paint_frame(w.handle, dark, frame.color_of(caption)) }
+
+// Drags the window with the button of the mouse that is down in the page, or pulls at an edge: "n", "se"...
+fn drag(w Window, edge str) {
+	code := {"": 2, "w": 10, "e": 11, "n": 12, "nw": 13, "ne": 14, "s": 15, "sw": 16, "se": 17}[edge] or return
+	frame.ReleaseCapture()
+	frame.PostMessageW(w.handle, 0xa1, code, 0)
+}
+
+// Covers the whole screen, the taskbar too.
+fn full_screen(w Window, on bool) {
+	if on == w.is_full { return }
+	h := w.handle
+	style := frame.GetWindowLongPtrW(h, frame.STYLE)
+	w.is_full = on
+	frame.set_cell(w.at, _FULL, sys.bit(on))
+	if on {
+		w.full = frame.placement(h)
+		frame.SetWindowLongPtrW(h, frame.STYLE, style & 0xff30ffff | 0x80000000)
+		r := frame.screen_of(h)[0]
+		frame.SetWindowPos(h, 0, r.x, r.y, r.w, r.h, 0x20)
+	} else {
+		frame.SetWindowLongPtrW(h, frame.STYLE, style & 0x7fffffff | 0x00cf0000)
+		frame.SetWindowPlacement(h, w.full)
+		frame.SetWindowPos(h, 0, 0, 0, 0, 0, 0x37)
+	}
+}
+
+// `guarana.window` of the page. true: it was one of these.
+fn _window_call(w Window, name str, arg Json) bool {
+	if !starts_with(name, "window.") || w.from != w.origin { return false }
+	on := arg != JBool(false)
+	edge := json_decode[str](json_text(arg)) or ""
+	what := name[7..]
+	if what == "drag" { drag(w, "") } else if what == "resize" {
+		if edge != "" && !frame.is_max(w.handle) { drag(w, edge) }
+	} else if what == "minimize" { minimize(w) } else if what == "maximize" { maximize(w, !frame.is_max(w.handle)) } else if what == "full" {
+		full_screen(w, on)
+	} else if what == "close" { close(w) } else if what == "show" { show(w) } else { return false }
+	return true
+}
+
+fn _maxed(w Window) {
+	w.max = frame.is_max(w.handle)
+	if !w.ready { return }
+	emit(w, "window", {"max": w.max})
+	if f := w.on_max { f(w.max) }
+}
+
+fn _place_file(w Window) str { return path_join(w.home, "window.json") }
+
+fn _first_place(w Window) {
+	p := w.options.place or (json_decode[Place](read_file(_place_file(w)) or "") or Place{})
+	w.max = p.max
+	if !w.options.hidden { put(w, p) }
+}
+
+// Puts the window in a place, or in the middle of its screen when nobody could take hold of it there. A place may be
+// anything: written by hand, or on a screen that is gone.
+fn put(w Window, p Place) {
+	o := w.options
+	if !all([p.x, p.y, p.w, p.h], n => (n > -100000 && n < 100000)) { p = Place{} }
+	wide := max(_or(p.w, _or(o.width, 1000)), _or(o.least_width, 320))
+	high := max(_or(p.h, _or(o.height, 700)), _or(o.least_height, 240))
+	r := frame.Rect{x: p.x, y: p.y, w: wide, h: high}
+	if p.known && frame.on_screen(r) {
+		// first there, to learn the scale of that screen
+		frame.move_to(w.handle, r)
+		k := frame.dpi_of(w.handle)
+		r.w = wide * k / 96
+		r.h = high * k / 96
+	} else { r = frame.centered(w.handle, wide, high) }
+	frame.move_to(w.handle, r)
+}
+
+// Where the window is; minimized, maximized or full, where it was before.
+fn place_of(w Window) Place {
+	r := frame.normal_rect(w.handle)
+	k := frame.dpi_of(w.handle)
+	return Place{x: r.x, y: r.y, w: r.w * 96 / k, h: r.h * 96 / k, max: frame.is_max(w.handle), known: true}
+}
+
+fn _save(w Window) {
+	if !w.shown || w.is_full || frame.is_min(w.handle) { return }
+	if f := w.on_place {
+		f(place_of(w))
+		return
+	}
+	if w.options.hidden { return }
+	replace_file(_place_file(w), json_encode(place_of(w))) catch e { _note(w, "window.json: ${e}") }
+}

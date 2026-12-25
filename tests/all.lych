@@ -1,0 +1,78 @@
+// Every test, one after the other. Windows open while it runs: on a desk that somebody uses, run it on a desktop of its own.
+//   lychee run tests/all.lych [window|place|parts|notes|package...]
+// LYCHEE names the compiler when it is not on the PATH.
+
+import "std/fs"
+
+const _OUT = "target/test"
+
+fn _lychee(more []str) !str {
+	cmd := [env("LYCHEE") or "lychee"]
+	append(cmd, more...)
+	r := run(cmd, RunOptions{timeout: 120000})?
+	if r.code != 0 { fail "${more}: ${r.out}${r.err}" }
+	return r.out
+}
+
+fn _build(file str, name str) !str {
+	exe := "${_OUT}/${name}.exe"
+	_lychee(["build", file, "-o", exe])?
+	return full_path(exe)?
+}
+
+fn _drive(name str, program str) ! {
+	r := run([_build("tests/${name}.lych", name)?, _build(program, name + "-program")?], RunOptions{timeout: 120000, joined: true})?
+	print(r.out)
+	if r.code != 0 { fail r.err }
+}
+
+fn _units() ! {
+	for p in [".", "sys", "frame", "tray", "dialogs", "single", "stamp"] { println("${p}: ${trim(_lychee(["test", p])?)}") }
+	_lychee(["fmt", "--check", "."])?
+}
+
+fn _parts() ! {
+	r := run([_build("tests/parts.lych", "parts")?], RunOptions{timeout: 120000, joined: true})?
+	print(r.out)
+	if r.code != 0 { fail r.err }
+}
+
+// As a user has it: added from git, in a folder of its own, with the program of the README.
+fn _package() ! {
+	dir := "${_OUT}/user"
+	delete_tree(dir) catch _e { }
+	make_dir(dir)?
+	readme := split(read_file("README.md")?, "```")
+	write_file("${dir}/hello.lych", trim(readme[1]) + "\n")?
+	write_file("${dir}/hello.html", "<!doctype html><title>Hello</title>")?
+	rev := trim(run(["git", "rev-parse", "HEAD"])?.out)
+	lychee := full_path(env("LYCHEE") or "") or "lychee"
+	o := RunOptions{dir: dir, timeout: 120000, env: {"LYCHEE_PKG": full_path("${_OUT}")? + "/pkg"}}
+	for c in [["add", "github.com/martindevbr/guarana@${rev}", "--from", full_path(".")?], ["build", "hello.lych"]] {
+		cmd := [lychee]
+		append(cmd, c...)
+		r := run(cmd, o)?
+		if r.code != 0 { fail "${c}: ${r.out}${r.err}" }
+	}
+	println("package: the program of the README, ${file_size("${dir}/hello.exe")?} bytes")
+}
+
+// One test, unless others were asked for; 1 when it failed.
+fn _try(name str, f fn() !) int {
+	if len(args()) > 0 && !contains(args(), name) { return 0 }
+	f() catch e {
+		println("FAILED  ${name}: ${e}")
+		return 1
+	}
+	return 0
+}
+
+fn main() ! {
+	make_dir(_OUT)?
+	bad := _try("units", _units) + _try("package", _package) + _try("parts", _parts)
+	bad += _try("window", () => _drive("window", "tests/probe.lych")?)
+	bad += _try("place", () => _drive("place", "examples/hello/hello.lych")?)
+	bad += _try("notes", () => _drive("notes", "examples/notes/notes.lych")?)
+	println("${bad} failed")
+	if bad > 0 { exit(1) }
+}

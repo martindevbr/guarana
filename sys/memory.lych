@@ -11,7 +11,8 @@ extern "kernel32.dll" "HeapFree" fn _heap_free(h int, flags int, p int) int
 extern "kernel32.dll" "MultiByteToWideChar" fn _to_wide(page int, flags int, src ptr, n int, dst ptr, size int) i32
 extern "kernel32.dll" "WideCharToMultiByte" fn _from_wide(page int, flags int, src ptr, n int, dst ptr, size int, other int, used int) i32
 extern "kernel32.dll" "lstrlenW" fn _wide_len(p int) i32
-extern "kernel32.dll" "GetLastError" fn _last_error() i32
+// Of the call just before.
+extern "kernel32.dll" "GetLastError" fn last_error() i32
 extern "kernel32.dll" "FormatMessageW" fn _format(flags int, src int, id int, lang int, buf ptr, n int, args int) i32
 
 const _UTF8 = 65001
@@ -104,7 +105,7 @@ fn why(code int) str {
 	return "${text} (${number})"
 }
 
-fn why_last() str { return why(_last_error()) }
+fn why_last() str { return why(last_error()) }
 
 test "UTF-16 and back" {
 	for s in ["", "abc", "ação €", "日本 😀.txt"] {

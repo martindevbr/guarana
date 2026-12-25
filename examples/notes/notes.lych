@@ -1,0 +1,50 @@
+// A small editor: opens and saves files, stays beside the clock when it is closed, and runs once.
+//   notes [file]
+
+import "std/fs"
+import "../../../guarana"
+import "../../../guarana/dialogs"
+import "../../../guarana/single"
+import "../../../guarana/tray"
+
+struct Note { path str  text str }
+
+const KINDS = ["Text", "*.txt;*.md", "All files", "*.*"]
+
+fn load(path str) !Note { return Note{path: path, text: read_file(path)?} }
+
+fn main() ! {
+	w := guarana.window(guarana.Options{title: "Notes", home: "guarana-notes", width: 720, height: 520, frameless: true, wait: true, html: embed("notes.html"), hidden: env("GUARANA_HIDDEN") != none})?
+	if !single.first(w.loop, "guarana-notes", s => {
+		guarana.show(w)
+		if len(s.args) > 0 { guarana.emit(w, "open", path_join(s.dir, s.args[0])) }
+	})? { return }
+
+	guarana.on(w, "begin", (_n int) => {
+		if len(args()) == 0 { return Note{} }
+		return load(args()[0])?
+	})
+	guarana.on(w, "load", load)
+	guarana.on(w, "open", (_n int) => {
+		path := dialogs.open_file(dialogs.Ask{owner: w.handle, kinds: KINDS})? or return Note{}
+		return load(path)?
+	})
+	guarana.on(w, "save", (n Note) => {
+		path := n.path
+		if path == "" { path = dialogs.save_file(dialogs.Ask{owner: w.handle, name: "note", extension: "txt", kinds: KINDS})? or return "" }
+		replace_file(path, n.text)?
+		return path
+	})
+
+	t := tray.add(w.loop, tray.Icon{tip: "Notes", menu: ["Show", "-", "Quit"]}, n => {
+		if n == 1 { guarana.show(w) } else { guarana.quit(w) }
+	})?
+	w.on_drop = paths => guarana.emit(w, "open", paths[0])
+	w.on_close = () => {
+		// without a taskbar nobody could bring it back
+		if t.shown { guarana.hide(w) }
+		return !t.shown
+	}
+	guarana.run(w)?
+	tray.close(t)
+}

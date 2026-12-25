@@ -7,7 +7,7 @@ import "std/math"
 // Its name is what a build for another system says first.
 extern "kernel32.dll" "GetCurrentThreadId" fn guarana_is_for_windows_only_for_now() i32
 extern "ole32.dll" "CoInitializeEx" fn _start(reserved int, mode int) i32
-extern "ole32.dll" "CoTaskMemFree" fn _free(p int)
+extern "ole32.dll" "CoTaskMemFree" fn com_mem_free(p int)
 extern "oleaut32.dll" "DispCallFunc" fn _call(obj int, offset int, kind int, ret int, n int, types ptr, args ptr, out ptr) i32
 extern "kernel32.dll" "LoadLibraryExW" fn _load(name ptr, zero int, flags int) int
 extern "kernel32.dll" "GetProcAddress" fn _address(lib int, name ptr) int
@@ -88,7 +88,7 @@ fn com_text(obj int, slot int, s str) int {
 fn com_read(obj int, slot int) str {
 	p := com_out(obj, slot, [])
 	s := text_at(p)
-	if p != 0 { _free(p) }
+	com_mem_free(p)
 	return s
 }
 
