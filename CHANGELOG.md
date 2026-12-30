@@ -1,5 +1,9 @@
 # Changelog
 
+## Not released
+
+- `Options.first`: the window stands before WebView2 is asked for, in the color of `back` and with round dots drawn by the program, until the page calls `guarana.window.show()`.
+
 ## 0.2.0
 
 - `guarana/forms`: boxes with fields drawn by Windows, for passwords and for questions that a page must not answer.

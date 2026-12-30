@@ -39,6 +39,9 @@ struct Options {
 	back str
 	// the window waits for `guarana.window.show()` of the page, at most two seconds
 	wait bool
+	// the window is shown at once, before WebView2 is even asked for, in the color `back` and with these dots, until the page
+	// calls `guarana.window.show()`, at most two seconds after it was asked for. An empty list is the color alone
+	first ?[]Dot
 	// pages of the program may open windows of the browser with pages of the program
 	popups bool
 	devtools bool
@@ -164,6 +167,7 @@ fn cancel(w Window, timer int) {
 // Shows the window and answers its page until it is closed. The error of a page that cannot be shown is said in a box,
 // except for `silent`, and given back.
 fn run(w Window) ! {
+	_first(w)
 	_step(w, "opening WebView2 ${engine()} ${w.options.loader}")
 	_view_open(w.at, path_join(w.home, "WebView2"), w.options.loader, w.options.debug_port) catch e {
 		w.why = e
@@ -224,7 +228,7 @@ fn _handle(w Window, e frame.Event) {
 		}
 	} else if k == _EV_TITLE {
 		if e.text != "" && !starts_with(e.text, "app.localhost") { frame.SetWindowTextW(w.handle, sys.wide(e.text)) }
-		if !w.options.wait { show(w) }
+		if !w.options.wait && w.options.first == none { show(w) }
 	} else if k == _EV_OUTSIDE { _outside(w, e.text) } else if k == _EV_CRASHED { _crashed(w, e.a) } else { _native(w, e) }
 }
 
@@ -260,8 +264,8 @@ fn _begin(w Window) {
 	go(w, "")
 	// a page without a title, or a slow one, does not hold the window back
 	ms := 700
-	if o.wait { ms = 2000 }
-	if !w.shown { frame.timer(w.handle, _T_SHOW, ms) }
+	if o.wait || o.first != none { ms = 2000 }
+	if !w.shown || _cover_window(w.at) != 0 { frame.timer(w.handle, _T_SHOW, ms) }
 }
 
 // The process of the page can fall (no memory, an update of it). It comes back by itself.

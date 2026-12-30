@@ -1,0 +1,86 @@
+// What the window shows before there is a page: its color and a few round dots, drawn by the program itself. WebView2
+// needs half a second and more until the first picture of a page; the window need not wait for it. The page paints the
+// same dots first, says `guarana.window.show()`, and nobody sees the change.
+
+import "frame"
+import "sys"
+
+extern "gdiplus.dll" fn GdiplusStartup(token ptr, how ptr, out int) i32
+extern "gdiplus.dll" fn GdipCreateFromHDC(dc int, out ptr) i32
+extern "gdiplus.dll" fn GdipSetSmoothingMode(g int, mode int) i32
+extern "gdiplus.dll" fn GdipCreateSolidFill(argb int, out ptr) i32
+extern "gdiplus.dll" fn GdipFillEllipseI(g int, brush int, x int, y int, w int, h int) i32
+extern "gdiplus.dll" fn GdipDeleteBrush(b int) i32
+extern "gdiplus.dll" fn GdipDeleteGraphics(g int) i32
+extern "user32.dll" fn UpdateWindow(h int) i32
+
+// `x` in parts of the width, `y` and the radius `r` in parts of the height of the inside of the window.
+struct Dot { x float  y float  r float  color str }
+
+// Places in the block of the cover: how many dots, and where they are, four numbers of 64 bits each.
+const _DOTS = 64
+const _DOTS_AT = 72
+// In the block of the window: the block of its cover.
+const _COVER = 136
+const _FINE = 1000000.0
+
+// Covers the inside of the window until `_uncover`. The page is made below it.
+fn _cover(s int, back int, dots []Dot) ! {
+	if GdiplusStartup(sys.filled(8, []), sys.filled(24, [0, 1]), 0) != 0 { fail "GDI+ did not start" }
+	c := frame.block_new()
+	at := sys.reserve(max(1, 32 * len(dots)))
+	for i, d in dots {
+		for k, v in [int(d.x * _FINE), int(d.y * _FINE), int(d.r * _FINE), max(0, frame.color_of(d.color))] { sys.poke64(at + 32 * i + 8 * k, v) }
+	}
+	frame.set_cell(c, _DOTS, len(dots))
+	frame.set_cell(c, _DOTS_AT, at)
+	frame.set_cell(c, frame.AT_BRUSH, frame.CreateSolidBrush(frame.colorref(back)))
+	// a child, visible, that takes no clicks
+	h := frame.window_new(c, frame.encoded(_on_cover), "GuaranaFirst", "", 0x5c000000, 0x20, frame.inside(frame.cell(s, frame.AT_WINDOW)), frame.cell(s, frame.AT_WINDOW))?
+	frame.set_cell(c, frame.AT_WINDOW, h)
+	frame.set_cell(s, _COVER, c)
+}
+
+fn _on_cover(h int, what int, a int, b int) int {
+	s := frame.GetWindowLongPtrW(h, frame.OURS)
+	if s == 0 || what & 0xffffffff != 0x14 { return frame.DefWindowProcW(h, what & 0xffffffff, a, b) }
+	r := frame.inside(h)
+	frame.FillRect(a, frame.rect_bytes(r), frame.cell(s, frame.AT_BRUSH))
+	out := sys.filled(8, [])
+	if GdipCreateFromHDC(a, out) != 0 { return 1 }
+	g := sys.get64(out, 0)
+	GdipSetSmoothingMode(g, 4)
+	for i in 0..frame.cell(s, _DOTS) {
+		at := frame.cell(s, _DOTS_AT) + 32 * i
+		x := sys.read64(at) * r.w / 1000000
+		y := sys.read64(at + 8) * r.h / 1000000
+		n := sys.read64(at + 16) * r.h / 1000000
+		GdipCreateSolidFill(0xff000000 | sys.read64(at + 24), out)
+		GdipFillEllipseI(g, sys.get64(out, 0), x - n, y - n, 2 * n, 2 * n)
+		GdipDeleteBrush(sys.get64(out, 0))
+	}
+	GdipDeleteGraphics(g)
+	return 1
+}
+
+fn _cover_window(s int) int {
+	c := frame.cell(s, _COVER)
+	if c == 0 { return 0 }
+	return frame.cell(c, frame.AT_WINDOW)
+}
+
+// Above the page, and as large as the window.
+fn _cover_fit(s int) {
+	h := _cover_window(s)
+	if h == 0 { return }
+	r := frame.inside(frame.cell(s, frame.AT_WINDOW))
+	frame.SetWindowPos(h, 0, 0, 0, r.w, r.h, 0x110)
+}
+
+fn _uncover(s int) {
+	c := frame.cell(s, _COVER)
+	if c == 0 { return }
+	frame.set_cell(s, _COVER, 0)
+	sys.release(frame.cell(c, _DOTS_AT))
+	frame.window_free(c)
+}

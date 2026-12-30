@@ -12,7 +12,10 @@ fn _on_message(h int, what int, a int, b int) int {
 	m := what & 0xffffffff
 	s := frame.GetWindowLongPtrW(h, frame.OURS)
 	if s != 0 {
-		if m == frame.EV_SIZED { _view_fit(s) }
+		if m == frame.EV_SIZED {
+			_view_fit(s)
+			_cover_fit(s)
+		}
 		if m == frame.EV_MOVED { sys.com_call(frame.cell(s, _CONTROLLER), _MOVED, []) }
 		if m == 7 {
 			sys.com_call(frame.cell(s, _CONTROLLER), _FOCUS, [0])
@@ -77,9 +80,30 @@ fn zoom(w Window, factor float) { sys.com_real(frame.cell(w.at, _CONTROLLER), _Z
 
 fn devtools(w Window) { sys.com_call(frame.cell(w.at, _VIEW), _DEVTOOLS, []) }
 
+// The first picture is the program's own. When it cannot be drawn, the window waits for the page as ever.
+fn _first(w Window) {
+	dots := w.options.first or return
+	_cover(w.at, frame.cell(w.at, _BACK), dots) catch e {
+		_note(w, e)
+		return
+	}
+	c := frame.cell(w.at, _COVER)
+	frame.set_cell(w.at, _COVER, 0)
+	show(w)
+	frame.set_cell(w.at, _COVER, c)
+	_cover_fit(w.at)
+	UpdateWindow(_cover_window(w.at))
+	_note(w, "the first picture, ${time_ms() - w.born} ms")
+}
+
 // Shows it, or brings it to the front.
 fn show(w Window) {
 	frame.timer(w.handle, _T_SHOW, 0)
+	if _cover_window(w.at) != 0 {
+		_uncover(w.at)
+		_note(w, "the page is seen, ${time_ms() - w.born} ms")
+		return
+	}
 	_view_rest(w.at, false)
 	if w.shown {
 		if w.options.hidden { frame.ShowWindow(w.handle, frame.SHOW_QUIET) } else { frame.bring_front(w.handle) }
