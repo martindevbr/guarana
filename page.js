@@ -2,7 +2,11 @@ if (window === window.top) (function () {
   var host = window.chrome.webview, last = 0, waiting = new Map(), heard = new Map();
   host.addEventListener('message', function (m) {
     var d = m.data, w;
-    if (d.event !== undefined) return (heard.get(d.event) || []).forEach(function (f) { f(d.data); });
+    if (d.event !== undefined) {
+      // the program closes and waits; a page that has nothing to put away says so at once
+      if (d.event === 'closing' && !heard.has(d.event)) call('window.left');
+      return (heard.get(d.event) || []).forEach(function (f) { f(d.data); });
+    }
     if (!(w = waiting.get(d.id))) return;
     waiting.delete(d.id);
     if (d.error !== undefined) w[1](new Error(d.error)); else w[0](d.ok);
