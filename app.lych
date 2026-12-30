@@ -223,6 +223,7 @@ fn _handle(w Window, e frame.Event) {
 			if f := w.on_drop { f(paths[1..]) }
 		}
 	} else if k == _EV_TITLE {
+		_step(w, "the page has a title")
 		if e.text != "" && !starts_with(e.text, "app.localhost") { frame.SetWindowTextW(w.handle, sys.wide(e.text)) }
 		if !w.options.wait { show(w) }
 	} else if k == _EV_OUTSIDE { _outside(w, e.text) } else if k == _EV_CRASHED { _crashed(w, e.a) } else { _native(w, e) }

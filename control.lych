@@ -157,7 +157,7 @@ fn _window_call(w Window, name str, arg Json) bool {
 		if edge != "" && !frame.is_max(w.handle) { drag(w, edge) }
 	} else if what == "minimize" { minimize(w) } else if what == "maximize" { maximize(w, !frame.is_max(w.handle)) } else if what == "full" {
 		full_screen(w, on)
-	} else if what == "close" { ask_close(w) } else if what == "show" { show(w) } else { return false }
+	} else if what == "close" { ask_close(w) } else if what == "show" { show(w) } else if what == "alive" { _step(w, "the page has ${edge}") } else { return false }
 	return true
 }
 

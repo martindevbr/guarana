@@ -22,6 +22,9 @@ if (window === window.top) (function () {
     on: function (event, f) { heard.set(event, (heard.get(event) || []).concat(f)); },
     window: Object.freeze(own)
   });
+  // two signs of life for the program: the page runs scripts, and it has loaded
+  call('window.alive', 'begun');
+  addEventListener('load', function () { call('window.alive', 'loaded'); });
   // a file dropped where the page does not want it must not replace the page; the program gets its path
   var files = function (e) { return !e.defaultPrevented && e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types, 'Files') >= 0; };
   addEventListener('dragover', function (e) { if (files(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
