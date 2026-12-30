@@ -123,6 +123,7 @@ fn main() ! {
 	proc_stop(p, 0)
 	if len(bad) > 0 { println(read_file(out) or "") }
 	if !contains(read_file(out) or "", "closed") { append(bad, "run comes back") }
+	for part in ["the page has kept its things", "ms to leave"] { if !contains(read_file(out) or "", part) { append(bad, "closing in order: ${part}") } }
 	broken := run([args()[0], "C:\\Windows\\System32\\version.dll"], RunOptions{env: {"LOCALAPPDATA": home}})?
 	if broken.code == 0 || !contains(broken.err + broken.out, "not Microsoft's WebView2Loader.dll") { append(bad, "a wrong loader: ${broken.err}") }
 	searched := run([args()[0], "WebView2Loader.dll"], RunOptions{env: {"LOCALAPPDATA": home}})?
