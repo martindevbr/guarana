@@ -5,6 +5,7 @@ import "std/json"
 import "frame"
 import "sys"
 
+extern "user32.dll" fn ShutdownBlockReasonCreate(h int, why int) i32
 extern "dwmapi.dll" fn DwmExtendFrameIntoClientArea(h int, m ptr) i32
 
 // Windows calls this for every message of the window.
@@ -19,6 +20,8 @@ fn _on_message(h int, what int, a int, b int) int {
 		}
 		if m == 0x138 && b != 0 && b == frame.cell(s, _SAID) { return _said_colors(s, a) }
 		if m == frame.EV_MOVED { sys.com_call(frame.cell(s, _CONTROLLER), _MOVED, []) }
+		// Windows shuts down, or the person signs out
+		if m == 0x11 && !_kept_in_time(s, h) { return 0 }
 		if m == 7 {
 			sys.com_call(frame.cell(s, _CONTROLLER), _FOCUS, [0])
 			return 0
@@ -37,6 +40,24 @@ fn _on_message(h int, what int, a int, b int) int {
 		}
 	}
 	return frame.on_basic(s, h, m, a, b)
+}
+
+// Windows waits 5 seconds for the answer, shows then who holds it up, and lets the person decide. Most pages need less.
+fn _kept_in_time(s int, h int) bool {
+	if frame.cell(s, _KEEPS) == 0 { return true }
+	frame.set_cell(s, _LEFT, 0)
+	_view_text(s, _POST, _event("closing", "0"))
+	from := time_ms()
+	m := make([]byte, 48, 0)
+	while frame.cell(s, _LEFT) == 0 && time_ms() - from < 4000 {
+		while frame.PeekMessageW(m, 0, 0, 0, 1) != 0 { frame.DispatchMessageW(m) }
+		sleep(5)
+	}
+	if frame.cell(s, _LEFT) != 0 { return true }
+	ShutdownBlockReasonCreate(h, frame.cell(s, _WHY_WAIT))
+	// it closes by itself as soon as the page is ready
+	frame.push_event(s, frame.EV_CLOSE, 0, 0, "")
+	return false
 }
 
 fn _window_new(s int, o Options) !int {
@@ -72,6 +93,8 @@ fn go(w Window, url str) {
 fn trust(w Window, url str) {
 	old := frame.cell(w.at, _OTHER)
 	frame.set_cell(w.at, _OTHER, sys.held(origin_of(url)))
+	// others have made that site: Edge checks addresses again
+	if url != "" { _check_sites(w.at, true) }
 	sys.release(old)
 }
 
@@ -142,16 +165,21 @@ fn ask_close(w Window) {
 	_leave(w)
 }
 
-// The window goes at once; the page may still put away what it holds.
+// The page may still put away what it holds; the window goes when it has, and says so when that is long.
 fn _leave(w Window) {
-	if w.leaving { return }
+	if w.leaving {
+		// asked again and again: the person does not want to wait
+		if time_ms() - w.leaving_at > 6000 { quit(w) }
+		return
+	}
 	if w.options.close_ms == 0 || !w.alive {
 		quit(w)
 		return
 	}
 	_save(w)
 	w.leaving = true
-	frame.ShowWindow(w.handle, frame.SHOW_NONE)
+	w.leaving_at = time_ms()
+	frame.timer(w.handle, _T_KEEPS, 700)
 	// before a second start can be the first: it must know that this browser is on its way out
 	_keep_browser(w, _browser_pid(w), true)
 	if f := w.on_over { f() }

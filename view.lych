@@ -62,6 +62,10 @@ const _FRAMELESS = 120
 const _FULL = 128
 const _SAID = 144
 const _SAID_FONT = 152
+// 1: the page wants to put things away before the end; 1: it has said that it did; the text for Windows meanwhile
+const _KEEPS = 160
+const _LEFT = 168
+const _WHY_WAIT = 176
 
 // The notices asked from the page, by the method that starts them; the first three are answers of the beginning itself.
 const _ENV = 1
@@ -183,6 +187,7 @@ fn _on_event(this int, a int, b int) int {
 	if what == _MESSAGE {
 		text := sys.com_read(b, 5)
 		// a giant one would only fill the memory
+		if _ours(s, uri) && contains(text[..min(80, len(text))], "\"name\":\"window.left\"") { frame.set_cell(s, _LEFT, 1) }
 		if len(text) <= _MOST { frame.push_event(s, _EV_MESSAGE, 0, 0, uri + "\n" + text) }
 		if files := _files(b) { frame.push_event(s, _EV_DROPPED, 0, 0, uri + "\n" + files) }
 	} else if what == _PERMISSION {
@@ -313,14 +318,20 @@ fn _view_setup(s int, devtools bool, script str, origin str, serves bool, checke
 	sys.com_set(set, "cb56846c-4168-4d53-b04f-03b6d6796ff2", [26, 0, 28, 0])
 	// The site checker of Edge fetches its lists into a new folder of data, and a browser that is closed meanwhile lives on
 	// for 6 seconds and more. A page out of the program itself needs none; other addresses open in the browser of the person.
-	if !checked { sys.com_set(set, "9e6b0e8f-86ad-4e81-8147-a9b5edb68650", [36, 0]) }
 	sys.com_free(set)
+	if !checked { _check_sites(s, false) }
 	if serves {
 		p := sys.held(origin + "/*")
 		sys.com_call(v, _FILTER, [p, 0])
 		sys.release(p)
 	}
 	sys.com_text(v, _RUN_ALWAYS, script)
+}
+
+fn _check_sites(s int, on bool) {
+	set := sys.com_out(frame.cell(s, _VIEW), _SETTINGS, [])
+	sys.com_set(set, "9e6b0e8f-86ad-4e81-8147-a9b5edb68650", [36, sys.bit(on)])
+	sys.com_free(set)
 }
 
 // Answers a request that _EV_ASKED brought.

@@ -3,10 +3,10 @@
 ## Not released
 
 - `Options.first`: the window stands before WebView2 is asked for, in the color of `back` and with round dots drawn by the program, until the page calls `guarana.window.show()`.
-- A window closes in order: it goes at once, the page may put away what it holds (`Options.close_ms`, the event `closing`, `guarana.window.left()`), and the program stays unseen until the browser of WebView2 has ended. `on_over` tells when the window has gone; `single.leave` gives the place of the first start up then.
+- A window closes in order: the page may put away what it holds (`Options.close_ms`, `closing_text`, the event `closing`, `guarana.window.left()`), also when Windows shuts down; then the window goes, and the program stays unseen until the browser of WebView2 has ended. `on_over` tells when the window has gone; `single.leave` gives the place of the first start up then.
 - A start waits for a browser of the last start that is still leaving instead of asking it for a page, and says so (`leaving_text`).
 - A page that gives no sign of life gets a new view, after 8, 16, 32... seconds without a step (`slow_text`). The end after 30 seconds is gone.
-- The site checker of Edge is off for pages out of the program itself: with it, a browser closed soon after its first start lived on for 6 seconds and more. `Options.foreign` keeps it, and so does `url`.
+- The site checker of Edge is off for pages out of the program itself: with it, a browser closed soon after its first start lived on for 6 seconds and more. `Options.foreign` keeps it, and so do `url` and `trust`.
 
 ## 0.2.0
 
