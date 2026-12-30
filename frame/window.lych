@@ -9,6 +9,7 @@ extern "user32.dll" fn CreateWindowExW(ex int, class ptr, title ptr, style int, 
 extern "user32.dll" fn DefWindowProcW(h int, m int, a int, b int) int
 extern "user32.dll" fn DestroyWindow(h int) i32
 extern "user32.dll" fn GetMessageW(m ptr, h int, a int, b int) i32
+extern "user32.dll" fn PeekMessageW(m ptr, h int, a int, b int, how int) i32
 extern "user32.dll" fn TranslateMessage(m ptr) i32
 extern "user32.dll" fn DispatchMessageW(m ptr) int
 extern "user32.dll" fn PostMessageW(h int, m int, a int, b int) i32

@@ -50,6 +50,15 @@ struct Options {
 	loader str
 	// `run` gives an error back without showing it
 	silent bool
+	// What a person reads, in the window, while the browser of the start before is still leaving, and when the page is long
+	// in coming. "": nothing is said
+	leaving_text str
+	slow_text str
+	// The page is told "closing" and may use so many ms to put away what it holds, unseen; it ends that itself with
+	// `guarana.window.left()`. 0: the window closes at once
+	close_ms int
+	// The page may show sites that others have made, so that Edge checks each address
+	foreign bool
 	// for tests: outside of the screen, without the focus
 	hidden bool
 	// for tests: a port of 127.0.0.1 where a debugger can drive the page, and so can every program of this computer.
@@ -74,6 +83,8 @@ struct Window {
 	on_post ?fn(int, int)
 	// the window is on the screen
 	on_show ?fn()
+	// the window has closed; what belongs to it can be given back while the browser is still ending
+	on_over ?fn()
 	// what is worth a line in a log: the steps until the page is there, a crash, an address that was not opened
 	on_note ?fn(str)
 	// the site of the page whose call is being answered: the program's, or the one that `trust` names
@@ -90,6 +101,10 @@ struct Window {
 	is_full bool
 	max bool
 	waits int
+	tries int
+	alive bool
+	leaving_since int
+	leaving bool
 	crashes int
 	crashed_at int
 	why str
@@ -102,7 +117,13 @@ const _T_SAVE = 1
 const _T_SHOW = 2
 const _T_OPEN = 3
 const _T_AGAIN = 4
+const _T_GONE = 5
+const _T_SAY = 6
+const _T_LEAVE = 7
 const _T_FIRST = 100
+
+// Without a sign of the page for so many ms a new view is made; the second time after twice that, and so on.
+const _PATIENCE = 8000
 
 // Makes the window; `run` shows it.
 fn window(o Options) !Window {
@@ -164,20 +185,74 @@ fn cancel(w Window, timer int) {
 // Shows the window and answers its page until it is closed. The error of a page that cannot be shown is said in a box,
 // except for `silent`, and given back.
 fn run(w Window) ! {
-	_step(w, "opening WebView2 ${engine()} ${w.options.loader}")
-	_view_open(w.at, path_join(w.home, "WebView2"), w.options.loader, w.options.debug_port) catch e {
-		w.why = e
-		quit(w)
-	}
-	// an engine that does not answer must not leave the person with nothing on the screen
-	frame.timer(w.handle, _T_OPEN, 30000)
+	_open(w)
 	frame.loop_run(w.loop)
 	_save(w)
-	_view_close(w.at)
+	frame.ShowWindow(w.handle, frame.SHOW_NONE)
+	if !w.leaving {
+		if f := w.on_over { f() }
+	}
+	_close_browser(w)
 	frame.window_free(w.at)
 	if w.why == "" { return }
 	if !w.options.silent && !w.options.hidden { MessageBoxW(0, sys.wide(w.why), sys.wide(w.options.title), 0x10010) }
 	fail w.why
+}
+
+// Opens the engine as soon as no browser of an earlier start holds the folder.
+fn _open(w Window) {
+	old := _old_browser(w)
+	if old != 0 {
+		if w.leaving_since == 0 {
+			w.leaving_since = time_ms()
+			_step(w, "the browser ${old} of the last start is still leaving")
+			// the person sees at once that the program has started
+			if !w.options.wait { show(w) }
+			frame.timer(w.handle, _T_SAY, 2500)
+		}
+		// one that never ends holds nobody back for ever
+		if time_ms() - w.leaving_since < 60000 {
+			frame.timer(w.handle, _T_GONE, 60)
+			return
+		}
+		_step(w, "it did not leave")
+	} else if w.leaving_since != 0 {
+		_step(w, "it has left")
+		_say(w, "")
+	}
+	frame.timer(w.handle, _T_SAY, 0)
+	_step(w, "opening WebView2 ${engine()} ${w.options.loader}")
+	_open_again(w)
+	_watch(w)
+}
+
+// Each sign of the page moves this on. When it runs out, the page or its engine is taken as stuck.
+fn _watch(w Window) {
+	if !w.alive { frame.timer(w.handle, _T_OPEN, _PATIENCE * (1 << min(3, w.tries))) }
+}
+
+// The page runs its scripts.
+fn _alive(w Window) {
+	w.alive = true
+	w.tries = 0
+	frame.timer(w.handle, _T_OPEN, 0)
+	_say(w, "")
+}
+
+fn _stuck(w Window) {
+	if w.leaving { return }
+	w.tries += 1
+	_step(w, "no sign of the page: try ${w.tries}")
+	// nobody sees the window of a test: it ends with an error
+	if w.options.hidden && w.tries > 4 {
+		_stop(w, "Microsoft Edge WebView2 did not answer. A new one is at ${WEBVIEW2}")
+		return
+	}
+	if !w.options.wait || w.shown { show(w) }
+	_say(w, w.options.slow_text)
+	_view_close(w.at)
+	_open_again(w)
+	_watch(w)
 }
 
 // Ends `run`, without asking.
@@ -207,7 +282,10 @@ fn _handle(w Window, e frame.Event) {
 	if k == _EV_READY {
 		_step(w, "the page can be loaded")
 		_begin(w)
-	} else if k == _EV_BROWSER { _step(w, "the browser answered") } else if k == _EV_FAILED {
+	} else if k == _EV_BROWSER {
+		_step(w, "the browser answered")
+		_watch(w)
+	} else if k == _EV_FAILED {
 		_step(w, "WebView2 failed: ${sys.why(e.a)}")
 		// the browser of a window that was closed just now is still leaving and holds the folder of the data
 		if (e.a == 0x8007139f || e.a == 0x800700aa) && w.waits < 20 {
@@ -247,7 +325,10 @@ fn _native(w Window, e frame.Event) {
 		if e.a == _T_SAVE { _save(w) }
 		if e.a == _T_SHOW { show(w) }
 		if e.a == _T_AGAIN { _open_again(w) }
-		if e.a == _T_OPEN { _stop(w, "Microsoft Edge WebView2 did not answer in 30 seconds. A new one is at ${WEBVIEW2}") }
+		if e.a == _T_OPEN { _stuck(w) }
+		if e.a == _T_GONE { _open(w) }
+		if e.a == _T_LEAVE { quit(w) }
+		if e.a == _T_SAY { _say(w, w.options.leaving_text) }
 	}
 }
 
@@ -255,9 +336,10 @@ fn _open_again(w Window) { _view_open(w.at, path_join(w.home, "WebView2"), w.opt
 
 fn _begin(w Window) {
 	o := w.options
-	frame.timer(w.handle, _T_OPEN, 0)
+	_watch(w)
 	w.ready = true
-	_view_setup(w.at, o.devtools, PAGE + "\n" + o.script, w.origin, o.url == "")
+	_keep_browser(w, _browser_pid(w), false)
+	_view_setup(w.at, o.devtools, PAGE + "\n" + o.script, w.origin, o.url == "", o.foreign || o.url != "")
 	go(w, "")
 	// a page without a title, or a slow one, does not hold the window back
 	ms := 700
@@ -272,6 +354,8 @@ fn _crashed(w Window, kind int) {
 	if time_ms() - w.crashed_at > 60000 { w.crashes = 0 }
 	w.crashes += 1
 	w.crashed_at = time_ms()
+	w.alive = false
+	_watch(w)
 	if w.crashes > 3 { _stop(w, "the page stopped several times in a row") } else if kind == 1 {
 		sys.com_call(frame.cell(w.at, _VIEW), _RELOAD, [])
 	} else {

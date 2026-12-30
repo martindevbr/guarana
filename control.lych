@@ -12,7 +12,11 @@ fn _on_message(h int, what int, a int, b int) int {
 	m := what & 0xffffffff
 	s := frame.GetWindowLongPtrW(h, frame.OURS)
 	if s != 0 {
-		if m == frame.EV_SIZED { _view_fit(s) }
+		if m == frame.EV_SIZED {
+			_view_fit(s)
+			_fit_said(s)
+		}
+		if m == 0x138 && b != 0 && b == frame.cell(s, _SAID) { return _said_colors(s, a) }
 		if m == frame.EV_MOVED { sys.com_call(frame.cell(s, _CONTROLLER), _MOVED, []) }
 		if m == 7 {
 			sys.com_call(frame.cell(s, _CONTROLLER), _FOCUS, [0])
@@ -79,6 +83,7 @@ fn devtools(w Window) { sys.com_call(frame.cell(w.at, _VIEW), _DEVTOOLS, []) }
 
 // Shows it, or brings it to the front.
 fn show(w Window) {
+	if w.leaving { return }
 	frame.timer(w.handle, _T_SHOW, 0)
 	_view_rest(w.at, false)
 	if w.shown {
@@ -105,7 +110,24 @@ fn ask_close(w Window) {
 	if f := w.on_close {
 		if !f() { return }
 	}
-	quit(w)
+	_leave(w)
+}
+
+// The window goes at once; the page may still put away what it holds.
+fn _leave(w Window) {
+	if w.leaving { return }
+	if w.options.close_ms == 0 || !w.alive {
+		quit(w)
+		return
+	}
+	_save(w)
+	w.leaving = true
+	frame.ShowWindow(w.handle, frame.SHOW_NONE)
+	// before a second start can be the first: it must know that this browser is on its way out
+	_keep_browser(w, _browser_pid(w), true)
+	if f := w.on_over { f() }
+	frame.timer(w.handle, _T_LEAVE, w.options.close_ms)
+	emit(w, "closing", 0)
 }
 
 // Maximizes, or brings the size from before back.
@@ -157,7 +179,12 @@ fn _window_call(w Window, name str, arg Json) bool {
 		if edge != "" && !frame.is_max(w.handle) { drag(w, edge) }
 	} else if what == "minimize" { minimize(w) } else if what == "maximize" { maximize(w, !frame.is_max(w.handle)) } else if what == "full" {
 		full_screen(w, on)
-	} else if what == "close" { ask_close(w) } else if what == "show" { show(w) } else if what == "alive" { _step(w, "the page has ${edge}") } else { return false }
+	} else if what == "close" { ask_close(w) } else if what == "show" { show(w) } else if what == "left" {
+		if w.leaving { quit(w) }
+	} else if what == "alive" {
+		_step(w, "the page has ${edge}")
+		_alive(w)
+	} else { return false }
 	return true
 }
 

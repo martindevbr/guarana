@@ -60,6 +60,8 @@ const _BACK = 104
 const _POPUPS = 112
 const _FRAMELESS = 120
 const _FULL = 128
+const _SAID = 144
+const _SAID_FONT = 152
 
 // The notices asked from the page, by the method that starts them; the first three are answers of the beginning itself.
 const _ENV = 1
@@ -229,6 +231,12 @@ fn _files(args int) ?str {
 }
 
 fn _view_ready(s int, c int) {
+	// a second try was quicker than the first: one is enough
+	if frame.cell(s, _CONTROLLER) != 0 {
+		sys.com_call(c, _CLOSE, [])
+		sys.com_free(c)
+		return
+	}
 	frame.set_cell(s, _CONTROLLER, c)
 	v := sys.com_out(c, _PAGE, [])
 	frame.set_cell(s, _VIEW, v)
@@ -292,7 +300,7 @@ fn _not_open(code int) str { return "Microsoft Edge WebView2 did not open: ${sys
 fn _whole_path(path str) bool { return len(path) > 3 && is_letter(path[0]) && path[1] == ':' && (path[2] == '\\' || path[2] == '/') && !contains(path, "..") }
 
 // Before the first page: `origin` is the address that belongs to the program and `script` runs before each page of it.
-fn _view_setup(s int, devtools bool, script str, origin str, serves bool) {
+fn _view_setup(s int, devtools bool, script str, origin str, serves bool, checked bool) {
 	v := frame.cell(s, _VIEW)
 	frame.set_cell(s, _ORIGIN, sys.held(origin))
 	set := sys.com_out(v, _SETTINGS, [])
@@ -303,6 +311,9 @@ fn _view_setup(s int, devtools bool, script str, origin str, serves bool) {
 	sys.com_set(set, "fdb5ab74-af33-4854-84f0-0a631deb5eba", [24, 0])
 	// nothing that is typed goes to the autofill or the passwords of the browser
 	sys.com_set(set, "cb56846c-4168-4d53-b04f-03b6d6796ff2", [26, 0, 28, 0])
+	// The site checker of Edge fetches its lists into a new folder of data, and a browser that is closed meanwhile lives on
+	// for 6 seconds and more. A page out of the program itself needs none; other addresses open in the browser of the person.
+	if !checked { sys.com_set(set, "9e6b0e8f-86ad-4e81-8147-a9b5edb68650", [36, 0]) }
 	sys.com_free(set)
 	if serves {
 		p := sys.held(origin + "/*")

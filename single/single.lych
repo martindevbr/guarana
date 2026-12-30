@@ -17,6 +17,9 @@ struct Start { args []str  dir str }
 
 const _EV_START = 0x1004a
 
+// Place in the block of our window.
+const _MUTEX = 64
+
 fn _on_message(h int, what int, a int, b int) int {
 	s := frame.GetWindowLongPtrW(h, frame.OURS)
 	if s != 0 && what & 0xffffffff == 0x4a {
@@ -37,7 +40,7 @@ fn first(l frame.Loop, name str, f fn(Start)) !bool {
 		again := sys.last_error() == 183
 		if m == 0 { fail sys.why_last() }
 		if !again {
-			_hear(l, name, f)?
+			_hear(l, name, f, m)?
 			return true
 		}
 		CloseHandle(m)
@@ -48,8 +51,9 @@ fn first(l frame.Loop, name str, f fn(Start)) !bool {
 	fail "${name} is running and does not answer"
 }
 
-fn _hear(l frame.Loop, name str, f fn(Start)) ! {
+fn _hear(l frame.Loop, name str, f fn(Start), mutex int) ! {
 	s := frame.block_new()
+	frame.set_cell(s, _MUTEX, mutex)
 	frame.set_cell(s, frame.AT_WINDOW, frame.window_new(s, frame.encoded(_on_message), "GuaranaSingle", name, 0, 0x80, frame.Rect{}, 0)?)
 	append(l.jobs, () => {
 		while e := frame.take_event(s) {
@@ -58,6 +62,18 @@ fn _hear(l frame.Loop, name str, f fn(Start)) ! {
 			}
 		}
 	})
+}
+
+// Gives the place up before the program has ended: while it is still putting things away, a new start is the first again.
+fn leave(name str) {
+	h := FindWindowW(sys.wide("GuaranaSingle"), sys.wide(name))
+	if h == 0 || frame.owner_of(h) != frame.GetCurrentProcessId() { return }
+	s := frame.GetWindowLongPtrW(h, frame.OURS)
+	if s == 0 { return }
+	// the block stays: the job above still looks into it
+	frame.SetWindowLongPtrW(h, frame.OURS, 0)
+	frame.DestroyWindow(h)
+	CloseHandle(frame.cell(s, _MUTEX))
 }
 
 fn _start_of(text str) ?Start { return json_decode[Start](text) or return none }

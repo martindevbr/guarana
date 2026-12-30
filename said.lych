@@ -1,0 +1,48 @@
+// A line of text that the program itself draws near the lower edge of its window, above the page: for the time in which
+// there is no page yet that could say something.
+
+import "frame"
+import "sys"
+
+extern "gdi32.dll" fn CreateFontW(h int, w int, e int, o int, weight int, i int, u int, s int, set int, p int, c int, q int, f int, name ptr) int
+extern "gdi32.dll" fn SetTextColor(dc int, color int) i32
+extern "gdi32.dll" fn SetBkColor(dc int, color int) i32
+
+// "" takes it away.
+fn _say(w Window, text str) {
+	h := frame.cell(w.at, _SAID)
+	if h == 0 {
+		if text == "" { return }
+		h = frame.CreateWindowExW(0, sys.wide("STATIC"), sys.wide(""), 0x44000001, 0, 0, 0, 0, w.handle, 0, frame.GetModuleHandleW(0), 0)
+		if h == 0 { return }
+		frame.set_cell(w.at, _SAID, h)
+		frame.set_cell(w.at, _SAID_FONT, CreateFontW(-15 * frame.dpi_of(w.handle) / 96, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, sys.wide("Segoe UI")))
+		frame.SendMessageW(h, 0x30, frame.cell(w.at, _SAID_FONT), 0)
+	}
+	frame.SetWindowTextW(h, sys.wide(text))
+	_fit_said(w.at)
+	how := frame.SHOW_NONE
+	if text != "" { how = 8 }
+	frame.ShowWindow(h, how)
+}
+
+fn _fit_said(s int) {
+	h := frame.cell(s, _SAID)
+	if h == 0 { return }
+	r := frame.inside(frame.cell(s, frame.AT_WINDOW))
+	k := frame.dpi_of(frame.cell(s, frame.AT_WINDOW))
+	high := 48 * k / 96
+	// above its brothers, without the focus
+	frame.SetWindowPos(h, 0, 24 * k / 96, r.h * 82 / 100, max(1, r.w - 48 * k / 96), high, 0x10)
+}
+
+// The colors of the text; the answer is the brush behind it.
+fn _said_colors(s int, dc int) int {
+	back := frame.cell(s, _BACK)
+	light := (back >> 16 & 255) + (back >> 8 & 255) + (back & 255) > 380
+	ink := 0xc4ccda
+	if light { ink = 0x30343c }
+	SetTextColor(dc, frame.colorref(ink))
+	SetBkColor(dc, frame.colorref(back))
+	return frame.cell(s, frame.AT_BRUSH)
+}

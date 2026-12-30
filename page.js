@@ -14,7 +14,7 @@ if (window === window.top) (function () {
     });
   };
   var own = {};
-  ['drag', 'resize', 'minimize', 'maximize', 'full', 'close', 'show'].forEach(function (n) {
+  ['drag', 'resize', 'minimize', 'maximize', 'full', 'close', 'show', 'left'].forEach(function (n) {
     own[n] = function (x) { return call('window.' + n, x === undefined ? null : x); };
   });
   window.guarana = Object.freeze({

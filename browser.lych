@@ -1,0 +1,94 @@
+// The browser of WebView2 is a program of its own. It lives on for a while after the last window of ours has closed, and
+// it holds the folder of the page's data. Who starts again just then would wait for it without a word, or for ever: so
+// the browser's number is kept in a file beside that folder, the one that closes waits for its end, and the one that
+// starts waits until it is gone before it opens anything.
+
+import "std/fs"
+import "std/json"
+import "frame"
+import "sys"
+
+extern "kernel32.dll" fn OpenProcess(rights int, inherit int, pid int) int
+extern "kernel32.dll" fn CloseHandle(h int) i32
+extern "kernel32.dll" fn WaitForSingleObject(h int, ms int) i32
+extern "kernel32.dll" fn GetProcessTimes(h int, born ptr, gone ptr, kernel ptr, user ptr) i32
+
+// `born` is the moment in which Windows began the process: numbers of processes are used again.
+struct _Kept { browser int  browser_born int  host int  host_born int  leaving bool }
+
+fn _kept_file(w Window) str { return path_join(w.home, "browser.json") }
+
+// 0: there is no such process, or it is not ours to look at.
+fn _born(pid int) int {
+	if pid == 0 { return 0 }
+	h := OpenProcess(0x101000, 0, pid)
+	if h == 0 { return 0 }
+	t := sys.filled(8, [])
+	ok := GetProcessTimes(h, t, sys.filled(8, []), sys.filled(8, []), sys.filled(8, [])) != 0 && !_ended(h)
+	CloseHandle(h)
+	if !ok { return 0 }
+	return sys.get64(t, 0)
+}
+
+fn _ended(h int) bool { return WaitForSingleObject(h, 0) == 0 }
+
+fn _browser_pid(w Window) int { return sys.com_out(frame.cell(w.at, _VIEW), _BROWSER, []) & 0xffffffff }
+
+fn _keep_browser(w Window, pid int, leaving bool) {
+	if pid == 0 { return }
+	me := frame.GetCurrentProcessId() & 0xffffffff
+	k := _Kept{browser: pid, browser_born: _born(pid), host: me, host_born: _born(me), leaving: leaving}
+	replace_file(_kept_file(w), json_encode(k)) catch e { _note(w, "browser.json: ${e}") }
+}
+
+// The browser that still holds the folder although its program has gone, or is going; 0: none.
+fn _old_browser(w Window) int {
+	k := json_decode[_Kept](read_file(_kept_file(w)) or "") or return 0
+	if k.browser_born == 0 || _born(k.browser) != k.browser_born { return 0 }
+	// a second window on the same data shares the browser of a program that goes on
+	if !k.leaving && k.host_born != 0 && _born(k.host) == k.host_born { return 0 }
+	return k.browser
+}
+
+// Closes the page in order and stays, without a window, until its browser has written everything and ended. It is not
+// ended by force: it may be writing. Another start may go on meanwhile; it waits for the same browser.
+fn _close_browser(w Window) {
+	pid := _browser_pid(w)
+	_keep_browser(w, pid, true)
+	h := 0
+	if pid != 0 { h = OpenProcess(0x100000, 0, pid) }
+	_view_close(w.at)
+	if h == 0 { return }
+	from := time_ms()
+	m := make([]byte, 48, 0)
+	while !_ended(h) && time_ms() - from < _LEAVING {
+		// its last calls to us come as messages
+		while frame.PeekMessageW(m, 0, 0, 0, 1) != 0 { frame.DispatchMessageW(m) }
+		sleep(15)
+	}
+	CloseHandle(h)
+	_note(w, "the browser needed ${time_ms() - from} ms to leave")
+}
+
+const _LEAVING = 60000
+
+test "a process and the moment of its birth" {
+	me := frame.GetCurrentProcessId() & 0xffffffff
+	assert _born(me) != 0 && _born(me) == _born(me) && _born(0) == 0
+	home := path_join(env("TEMP") or ".", "guarana-kept-${random(1000000000)}")
+	make_dir(home)?
+	w := Window{home: home}
+	assert _old_browser(w) == 0
+	_keep_browser(w, me, false)
+	// its program lives: the browser is shared
+	assert _old_browser(w) == 0
+	_keep_browser(w, me, true)
+	assert _old_browser(w) == me
+	replace_file(_kept_file(w), json_encode(_Kept{browser: me, browser_born: 5, leaving: true}))?
+	assert _old_browser(w) == 0
+	replace_file(_kept_file(w), json_encode(_Kept{browser: me, browser_born: _born(me), host: me, host_born: 5}))?
+	assert _old_browser(w) == me
+	replace_file(_kept_file(w), "{\"browser\":")?
+	assert _old_browser(w) == 0
+	delete_file(_kept_file(w))?
+}
