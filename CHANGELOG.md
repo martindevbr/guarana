@@ -1,6 +1,6 @@
 # Changelog
 
-## Not released
+## 0.3.0
 
 - `Options.first`: the window stands before WebView2 is asked for, in the color of `back` and with round dots drawn by the program, until the page calls `guarana.window.show()`.
 - A window closes in order: a page that holds something (`guarana.window.keep(true)`) may put it away first (`Options.close_ms`, `closing_text`, the event `closing`, `guarana.window.left()`), also when Windows shuts down; then the window goes, and the program stays unseen until the browser of WebView2 has ended. `on_over` tells when the window has gone; `single.leave` gives the place of the first start up then.

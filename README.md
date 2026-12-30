@@ -24,7 +24,7 @@ fn main() ! {
 
 In `hello.html`: `sum.value = await guarana.call('add', { a: 2, b: 3 })`.
 
-`lychee add github.com/martindevbr/guarana@v0.2.0` adds it; `lychee build hello.lych` writes the program.
+`lychee add github.com/martindevbr/guarana@v0.3.0` adds it; `lychee build hello.lych` writes the program.
 
 - **Calls both ways, with types.** A call reads its value as the type that your function takes. An error of the function, an index out of range too, is an exception in the page and does not end the program.
 - **No server, no open port.** The page and its files come out of the program itself.
