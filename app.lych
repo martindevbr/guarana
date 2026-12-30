@@ -365,6 +365,11 @@ fn _begin(w Window) {
 fn _crashed(w Window, kind int) {
 	_note(w, "the page stopped (${kind})")
 	if kind > 1 { return }
+	// nobody is left who could put things away
+	if w.leaving {
+		quit(w)
+		return
+	}
 	if time_ms() - w.crashed_at > 60000 { w.crashes = 0 }
 	w.crashes += 1
 	w.crashed_at = time_ms()

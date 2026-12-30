@@ -169,7 +169,7 @@ fn ask_close(w Window) {
 fn _leave(w Window) {
 	if w.leaving {
 		// asked again and again: the person does not want to wait
-		if time_ms() - w.leaving_at > 6000 { quit(w) }
+		if time_ms() - w.leaving_at > 20000 { quit(w) }
 		return
 	}
 	if w.options.close_ms == 0 || !w.alive {
