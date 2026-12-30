@@ -220,8 +220,8 @@ fn _open(w Window) {
 			if !w.options.wait && !w.shown { show(w) }
 			frame.timer(w.handle, _T_SAY, 2500)
 		}
-		// one that never ends holds nobody back for ever
-		if time_ms() - w.leaving_since < 60000 {
+		// one that never ends holds nobody back for ever, but a program that still puts things away is waited for
+		if time_ms() - w.leaving_since < 60000 || _old_program(w) {
 			frame.timer(w.handle, _T_GONE, 60)
 			return
 		}

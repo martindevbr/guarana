@@ -50,6 +50,12 @@ fn _old_browser(w Window) int {
 	return k.browser
 }
 
+// The program of that browser is still at work. It ends by itself: it has a limit of its own.
+fn _old_program(w Window) bool {
+	k := json_decode[_Kept](read_file(_kept_file(w)) or "") or return false
+	return k.host_born != 0 && _born(k.host) == k.host_born
+}
+
 // Closes the page in order and stays, without a window, until its browser has written everything and ended. It is not
 // ended by force: it may be writing. Another start may go on meanwhile; it waits for the same browser.
 fn _close_browser(w Window) {
