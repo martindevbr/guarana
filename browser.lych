@@ -83,7 +83,7 @@ test "a process and the moment of its birth" {
 	assert _born(me) != 0 && _born(me) == _born(me) && _born(0) == 0
 	home := path_join(env("TEMP") or ".", "guarana-kept-${random(1000000000)}")
 	make_dir(home)?
-	w := Window{home: home}
+	w := Window{home: home, options: Options{}, loop: frame.Loop{}}
 	assert _old_browser(w) == 0
 	_keep_browser(w, me, false)
 	// its program lives: the browser is shared
