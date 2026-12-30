@@ -173,6 +173,7 @@ fn _leave(w Window) {
 		return
 	}
 	if w.options.close_ms == 0 || !w.alive || frame.cell(w.at, _KEEPS) == 0 {
+		_note(w, "closing, the page holds nothing")
 		quit(w)
 		return
 	}
@@ -184,6 +185,7 @@ fn _leave(w Window) {
 	_keep_browser(w, _browser_pid(w), true)
 	if f := w.on_over { f() }
 	frame.timer(w.handle, _T_LEAVE, w.options.close_ms)
+	_note(w, "closing, the page puts its things away")
 	emit(w, "closing", 0)
 }
 
@@ -237,7 +239,10 @@ fn _window_call(w Window, name str, arg Json) bool {
 	} else if what == "minimize" { minimize(w) } else if what == "maximize" { maximize(w, !frame.is_max(w.handle)) } else if what == "full" {
 		full_screen(w, on)
 	} else if what == "close" { ask_close(w) } else if what == "show" { _reveal(w) } else if what == "left" {
-		if w.leaving { quit(w) }
+		if w.leaving {
+			_note(w, "the page has done so after ${time_ms() - w.leaving_at} ms")
+			quit(w)
+		}
 	} else if what == "alive" {
 		_step(w, "the page has ${edge}")
 		// a new page holds nothing yet
