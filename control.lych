@@ -14,6 +14,7 @@ fn _on_message(h int, what int, a int, b int) int {
 	if s != 0 {
 		if m == frame.EV_SIZED {
 			_view_fit(s)
+			_cover_fit(s)
 			_fit_said(s)
 		}
 		if m == 0x138 && b != 0 && b == frame.cell(s, _SAID) { return _said_colors(s, a) }
@@ -81,10 +82,38 @@ fn zoom(w Window, factor float) { sys.com_real(frame.cell(w.at, _CONTROLLER), _Z
 
 fn devtools(w Window) { sys.com_call(frame.cell(w.at, _VIEW), _DEVTOOLS, []) }
 
+// The first picture is the program's own. When it cannot be drawn, the window waits for the page as ever.
+fn _first(w Window) {
+	dots := w.options.first or return
+	_cover(w.at, frame.cell(w.at, _BACK), dots) catch e {
+		_note(w, e)
+		return
+	}
+	c := frame.cell(w.at, _COVER)
+	frame.set_cell(w.at, _COVER, 0)
+	show(w)
+	frame.set_cell(w.at, _COVER, c)
+	_cover_fit(w.at)
+	UpdateWindow(_cover_window(w.at))
+	_note(w, "the first picture, ${time_ms() - w.born} ms")
+}
+
+// The page is there to be seen.
+fn _reveal(w Window) {
+	frame.timer(w.handle, _T_SHOW, 0)
+	if _cover_window(w.at) == 0 {
+		show(w)
+		return
+	}
+	_uncover(w.at)
+	_note(w, "the page is seen, ${time_ms() - w.born} ms")
+}
+
 // Shows it, or brings it to the front.
 fn show(w Window) {
 	if w.leaving { return }
-	frame.timer(w.handle, _T_SHOW, 0)
+	// the page is still on its way: the program's own picture stays, and comes to the front
+	if _cover_window(w.at) == 0 { frame.timer(w.handle, _T_SHOW, 0) }
 	_view_rest(w.at, false)
 	if w.shown {
 		if w.options.hidden { frame.ShowWindow(w.handle, frame.SHOW_QUIET) } else { frame.bring_front(w.handle) }
@@ -179,7 +208,7 @@ fn _window_call(w Window, name str, arg Json) bool {
 		if edge != "" && !frame.is_max(w.handle) { drag(w, edge) }
 	} else if what == "minimize" { minimize(w) } else if what == "maximize" { maximize(w, !frame.is_max(w.handle)) } else if what == "full" {
 		full_screen(w, on)
-	} else if what == "close" { ask_close(w) } else if what == "show" { show(w) } else if what == "left" {
+	} else if what == "close" { ask_close(w) } else if what == "show" { _reveal(w) } else if what == "left" {
 		if w.leaving { quit(w) }
 	} else if what == "alive" {
 		_step(w, "the page has ${edge}")

@@ -8,7 +8,7 @@ guarana.on(w, "save", (n Note) => { write_file(n.path, n.text)?  return true })
 guarana.run(w)?                            shows it, until it is closed
 ```
 
-Options, all may be left out: title; class (its name for other programs); html, or url (a server of the program); files by address; home (folder below %LOCALAPPDATA% or whole path; default the name of the exe); width, height, least_width, least_height (points); frameless; dark; back "#RRGGBB"; wait (shown when the page calls guarana.window.show()); popups; devtools; place, script, loader (whole path of WebView2Loader.dll), silent (no error box), hidden and debug_port (for tests).
+Options, all may be left out: title; class (its name for other programs); html, or url (a server of the program); files by address; home (folder below %LOCALAPPDATA% or whole path; default the name of the exe); width, height, least_width, least_height (points); first ([guarana.Dot{x: 0.5, y: 0.5, r: 0.1, color: "#ffffff"}], or [] for the color alone): the window is seen at once, and the page takes it over with guarana.window.show(); frameless; dark; back "#RRGGBB"; wait (shown when the page calls guarana.window.show()); popups; devtools; close_ms (after "closing" the page has so long, unseen, to save; it ends that with guarana.window.left()); leaving_text, slow_text (said in the window while the last start is still leaving, or the page is slow); foreign (the page shows sites of others: Edge checks addresses); place, script, loader (whole path of WebView2Loader.dll), silent (no error box), hidden and debug_port (for tests).
 
 ```
 on(w, name, f)              f takes one value (struct, str, int, Json...) and gives one; `?` and `fail` reach the page
@@ -56,4 +56,4 @@ Rules:
 - A window that hides in `on_close` needs a tray icon with a way out; check `t.shown`.
 - `frame.loop_run(l)` with `l := frame.Loop{}` serves a tray without a window (`guarana/frame`, `guarana/sys` are the layers below). The page is at https://app.localhost: fetch, storage and modules work, its files are those of `files`.
 
-Files: `app.lych` window and calls, `control.lych` what a program does with it, `view.lych` WebView2, `origin.lych` who is who, `page.js`, `frame/` native windows and loop, `sys/` memory, COM, registry, console. Tests: `lychee run tests/all.lych`, or one of: units package parts window place notes.
+Files: `app.lych` window and calls, `control.lych` what a program does with it, `first.lych` what is seen before the page, `said.lych` a line of text above it, `browser.lych` the process of WebView2 and its end, `view.lych` WebView2, `origin.lych` who is who, `page.js`, `frame/` native windows and loop, `sys/` memory, COM, registry, console. Tests: `lychee run tests/all.lych`, or one of: units package parts window place notes.

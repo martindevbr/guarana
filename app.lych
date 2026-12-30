@@ -39,6 +39,9 @@ struct Options {
 	back str
 	// the window waits for `guarana.window.show()` of the page, at most two seconds
 	wait bool
+	// the window is shown at once, before WebView2 is even asked for, in the color `back` and with these dots, until the page
+	// calls `guarana.window.show()`, at most two seconds after it was asked for. An empty list is the color alone
+	first ?[]Dot
 	// pages of the program may open windows of the browser with pages of the program
 	popups bool
 	devtools bool
@@ -185,6 +188,7 @@ fn cancel(w Window, timer int) {
 // Shows the window and answers its page until it is closed. The error of a page that cannot be shown is said in a box,
 // except for `silent`, and given back.
 fn run(w Window) ! {
+	_first(w)
 	_open(w)
 	frame.loop_run(w.loop)
 	_save(w)
@@ -207,7 +211,7 @@ fn _open(w Window) {
 			w.leaving_since = time_ms()
 			_step(w, "the browser ${old} of the last start is still leaving")
 			// the person sees at once that the program has started
-			if !w.options.wait { show(w) }
+			if !w.options.wait && !w.shown { show(w) }
 			frame.timer(w.handle, _T_SAY, 2500)
 		}
 		// one that never ends holds nobody back for ever
@@ -248,7 +252,7 @@ fn _stuck(w Window) {
 		_stop(w, "Microsoft Edge WebView2 did not answer. A new one is at ${WEBVIEW2}")
 		return
 	}
-	if !w.options.wait || w.shown { show(w) }
+	if !w.options.wait && !w.shown { show(w) }
 	_say(w, w.options.slow_text)
 	_view_close(w.at)
 	_open_again(w)
@@ -303,7 +307,7 @@ fn _handle(w Window, e frame.Event) {
 	} else if k == _EV_TITLE {
 		_step(w, "the page has a title")
 		if e.text != "" && !starts_with(e.text, "app.localhost") { frame.SetWindowTextW(w.handle, sys.wide(e.text)) }
-		if !w.options.wait { show(w) }
+		if !w.options.wait && w.options.first == none { show(w) }
 	} else if k == _EV_OUTSIDE { _outside(w, e.text) } else if k == _EV_CRASHED { _crashed(w, e.a) } else { _native(w, e) }
 }
 
@@ -323,7 +327,7 @@ fn _native(w Window, e frame.Event) {
 			f()
 		}
 		if e.a == _T_SAVE { _save(w) }
-		if e.a == _T_SHOW { show(w) }
+		if e.a == _T_SHOW { _reveal(w) }
 		if e.a == _T_AGAIN { _open_again(w) }
 		if e.a == _T_OPEN { _stuck(w) }
 		if e.a == _T_GONE { _open(w) }
@@ -343,8 +347,8 @@ fn _begin(w Window) {
 	go(w, "")
 	// a page without a title, or a slow one, does not hold the window back
 	ms := 700
-	if o.wait { ms = 2000 }
-	if !w.shown { frame.timer(w.handle, _T_SHOW, ms) }
+	if o.wait || o.first != none { ms = 2000 }
+	if !w.shown || _cover_window(w.at) != 0 { frame.timer(w.handle, _T_SHOW, ms) }
 }
 
 // The process of the page can fall (no memory, an update of it). It comes back by itself.
