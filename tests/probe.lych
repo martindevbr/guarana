@@ -17,7 +17,7 @@ fn main() ! {
 	loader := env("GUARANA_LOADER") or ""
 	if len(args()) > 0 { loader = args()[0] }
 	files := {"/app.js": "window.loaded = 'ação'", "/data.json": "{\"n\": 1}", "/a b.txt": "space"}
-	w := guarana.window(guarana.Options{title: "Probe", home: "probe", hidden: true, debug_port: parse_int(env("GUARANA_PORT") or "0")?, frameless: true, devtools: true, back: "#0F1A2E", loader: loader, html: embed("probe.html"), files: files, script: "window.early = typeof guarana; guarana.on('closing', () => setTimeout(() => guarana.call('kept').then(() => guarana.window.left()), 200))", close_ms: 6000})?
+	w := guarana.window(guarana.Options{title: "Probe", home: "probe", hidden: true, debug_port: parse_int(env("GUARANA_PORT") or "0")?, frameless: true, devtools: true, back: "#0F1A2E", loader: loader, html: embed("probe.html"), files: files, script: "window.early = typeof guarana; guarana.window.keep(true); guarana.on('closing', () => setTimeout(() => guarana.call('kept').then(() => guarana.window.left()), 200))", close_ms: 6000})?
 	hits := [0]
 	guarana.on(w, "add", (p Pair) => p.a + p.b)
 	guarana.on(w, "kept", (_n Json) => {

@@ -57,9 +57,10 @@ struct Options {
 	// in coming. "": nothing is said
 	leaving_text str
 	slow_text str
-	// The page is told "closing" and may use so many ms to put away what it holds; it ends that itself with
-	// `guarana.window.left()`, and then the window goes. When Windows shuts down it has 4 seconds, and after them the person
-	// decides. 0: the window closes at once
+	// A page that holds something says `guarana.window.keep(true)`, and `keep(false)` when it has put it away. While it holds
+	// something, a window that closes tells it "closing" and gives it so many ms; the page ends that with
+	// `guarana.window.left()`. When Windows shuts down it has 4 seconds, and after them the person decides. Without a word of
+	// the page, or with 0, the window closes at once
 	close_ms int
 	// said in the window, and by Windows, when that takes longer than a moment
 	closing_text str
@@ -243,10 +244,6 @@ fn _watch(w Window) {
 // The page runs its scripts.
 fn _alive(w Window) {
 	w.alive = true
-	if w.options.close_ms > 0 && frame.cell(w.at, _KEEPS) == 0 {
-		frame.set_cell(w.at, _WHY_WAIT, sys.held(w.options.closing_text))
-		frame.set_cell(w.at, _KEEPS, 1)
-	}
 	w.tries = 0
 	frame.timer(w.handle, _T_OPEN, 0)
 	_say(w, "")

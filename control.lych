@@ -172,7 +172,7 @@ fn _leave(w Window) {
 		if time_ms() - w.leaving_at > 20000 { quit(w) }
 		return
 	}
-	if w.options.close_ms == 0 || !w.alive {
+	if w.options.close_ms == 0 || !w.alive || frame.cell(w.at, _KEEPS) == 0 {
 		quit(w)
 		return
 	}
@@ -240,7 +240,12 @@ fn _window_call(w Window, name str, arg Json) bool {
 		if w.leaving { quit(w) }
 	} else if what == "alive" {
 		_step(w, "the page has ${edge}")
+		// a new page holds nothing yet
+		if edge == "begun" { frame.set_cell(w.at, _KEEPS, 0) }
 		_alive(w)
+	} else if what == "keep" {
+		if frame.cell(w.at, _WHY_WAIT) == 0 { frame.set_cell(w.at, _WHY_WAIT, sys.held(w.options.closing_text)) }
+		frame.set_cell(w.at, _KEEPS, sys.bit(on && w.options.close_ms > 0))
 	} else { return false }
 	return true
 }
